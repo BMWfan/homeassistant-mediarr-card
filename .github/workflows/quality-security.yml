@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   secrets:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.actor == 'BMWfan' && github.ref == 'refs/heads/main' && '["self-hosted","Linux","X64","vps","rootless"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -24,7 +24,7 @@ jobs:
       - name: Scan tracked checkout (redacted, no history or production access)
         run: gitleaks dir . --redact=100 --no-banner --exit-code 1
   dependencies:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.actor == 'BMWfan' && github.ref == 'refs/heads/main' && '["self-hosted","Linux","X64","vps","rootless"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
