@@ -1,82 +1,55 @@
-# Agentic development methodology — 1.0.0-candidate
+# Development guidance
 
-This is instruction-only guidance. The consumer owns its product requirements,
-acceptance criteria, specifications, matrices, tests, architecture decisions,
-security policy, status records, and release gates. Preserve them and existing
-agent instructions; this guidance does not grant permissions or replace checks.
+These instructions supplement `AGENTS.md`; they do not replace the issue
+acceptance criteria, linked specifications, product requirements, security
+controls, or release policy. Keep the existing project checks and consumer
+decisions authoritative.
 
-## Select context
+## Select context and scope
 
-Read the consumer's agent entry point and constitution, if present, then the
-active task's requirements, acceptance criteria, dependencies, and named
-files. Reuse valid, still-current context already loaded; refresh it only when
-the task scope, source state, or evidence is stale or unclear. Expand only to
-the relevant implementation, tests, architecture and applicable lessons
-needed to answer a concrete question. Do not load complete repositories or
-past conversations. Never omit security conditions, acceptance criteria, or
-required tests to fit a context budget; narrow or split the work.
+Start with `AGENTS.md`, the active issue, its acceptance criteria, and any
+linked specifications. Inspect only the relevant implementation, tests,
+interfaces, and security-sensitive paths; expand scope only when evidence
+requires it. Preserve unrelated work. Historical SDD-Light material may
+explain linked decisions but is not the current workflow.
 
-Exclude credential stores, secret directories, private keys, and environment
-files before searching or reading. Use explicitly scoped paths and the
-consumer's approved secret-safe tools. Never output or persist secret values,
-raw logs, complete prompts, or transcripts.
+Exclude environment files, credentials, private keys, and runtime state from
+searches and output. Use synthetic data for local and CI checks. Never expose
+or persist credentials, local Home Assistant authentication/storage, customer
+data, or raw logs containing sensitive information.
 
-## Plan, implement, verify
+## Implement and verify
 
-Establish the baseline and run scope-appropriate deterministic checks before
-model judgment. Work on one explicitly scoped task, preserve unrelated changes,
-and choose the smallest complete change. Scale planning and review to risk:
-small reversible work may combine phases, while permissions, security,
-destructive changes, architecture, and release boundaries retain the relevant
-tests, independent review where available, and owner decisions.
+Make the smallest complete change that meets the acceptance criteria. Keep
+product behavior, frontend/backend compatibility, security policy, dependencies,
+CI, release workflows, and shipped artifacts unchanged unless they are
+explicitly in scope. Use the existing tests and project commands; for UI or
+state-transition changes use the synthetic Home Assistant/browser workflow
+documented in `dev/README.md`. Do not build or change the distributable bundle
+unless the requested change requires it.
 
-Run the relevant existing deterministic tests and negative controls, then
-required final and security gates. Batch related checks into one verification
-pass where practical, and record their commands, scope, status, and concise
-sanitized evidence together in the consumer's existing status record.
-Distinguish passed, failed, blocked, not-run, and cached. Cache only
-deterministic successes with matching inputs, tool identity, configuration,
-and runtime; never substitute cache for required security, authorization, live
-integration, or release checks.
+Run the narrowest relevant deterministic checks first, then any required final
+and security gates. Record actual commands, scope, outcomes, and limitations.
+Distinguish passed, failed, blocked, and not-run checks. Do not treat cached
+results as substitutes for required security, authorization, compatibility, or
+release checks. Do not claim token savings without comparable observed
+measurements.
 
-For any separately authorized destructive cross-system operation, identify
-independent writers and the system enforcing each invariant. A client preflight
-or lock is not atomic against nonparticipating writers. Independently observe
-relevant state before and after; check interleavings or concurrent writers
-where the contract requires it. Test each guard with a negative control and
-verify that mocks intercept the actual execution boundary. Report API
-responses separately from independent storage evidence.
+After a failure, identify what the latest evidence establishes and what a
+different check would prove. Repeat an equivalent check only when its input,
+environment, or diagnostic purpose has changed; otherwise use a focused
+diagnostic or record the blocker and its resolving action.
 
-After a failure, identify the latest safe evidence and what a different action
-would establish. Retry an equivalent check only when its input, environment, or
-diagnostic question changes; after a repeat with the same outcome, use a
-focused diagnostic or stop with the blocker and next resolving check.
-Close only when acceptance and relevant checks pass, risk-required review is
-complete, and no relevant blocker remains. Reopen only for a new requirement,
-reproduced defect, or concrete contrary evidence.
+## Permissions and handoff
 
-## Boundaries and continuity
+Use the repository's existing branch and pull-request workflow for authorized
+repository changes. Do not merge, publish, release, or deploy without the
+explicit approval required by `AGENTS.md`. Keep optional hooks and Ralph
+workflows disabled; do not dispatch automation without explicit authorization
+and reviewed permissions.
 
-Do not run hooks, automatic approvals, or unrestricted tool flags. Do not use
-external writes, remotes, or publication. Do not dispatch agent workflows
-without explicit owner authorization and permission review. A workflow or
-instruction is not an authorization. Keep optional automation disabled unless
-separately approved.
-Stop at an unsafe condition, authorization ambiguity, configured limit, or
-repeated no-progress. A blocker stops affected work; independent work may
-continue only when its independence, authorization, and lack of shared side
-effects are established.
-
-For suspected or confirmed sensitive output, stop reading the affected output
-and affected authenticated work. Notify the owner and require documented scope
-and classification, plus applicable remediation including rotation or
-revocation for confirmed exposure, before resuming. Never reread withheld output
-or reuse the affected link. Do not use live credential services to classify it.
-
-When work spans sessions or is blocked, update the consumer's existing status
-once with current state, changed paths, checks, blockers, approved boundaries,
-and the next falsifiable action. Link existing evidence instead of duplicating
-it. Record a separate reflection only for a new failure, material review
-finding, or reusable security or architecture lesson, including a tested
-prevention; routine edits do not need one. Owner review and release decisions
-remain independent of this guidance.
+When work spans sessions or remains blocked, update the existing issue or
+status record with changed paths, verified checks, limitations, and the next
+falsifiable action. Preserve historical evidence instead of duplicating it.
+Close only when acceptance is met, relevant checks pass, required review is
+complete, and no relevant blocker remains.
