@@ -1,5 +1,11 @@
 # Mediarr Card SDD-Light
 
+> **Historical workflow:** retained for specifications and decisions that link
+> to it. It is no longer the active development process; follow
+> [`AGENTS.md`](../AGENTS.md) and [`.github/copilot-instructions.md`](copilot-instructions.md).
+> Existing product requirements, security controls, tests, and linked
+> specification evidence remain in force.
+
 ## Constitution
 
 - Keep changes scoped to the issue and preserve existing behavior unless a
