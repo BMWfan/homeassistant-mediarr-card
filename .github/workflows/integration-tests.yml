@@ -7,24 +7,64 @@ permissions:
   contents: read
 jobs:
   browser:
-    # Match the OS supported by our pinned Playwright browser build.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Keep external PRs hosted; trusted main builds use an isolated browser container.
+    runs-on: ${{ fromJSON(github.event_name == 'push' && github.actor == 'BMWfan' && github.ref == 'refs/heads/main' && '["self-hosted","Linux","X64","vps","rootless"]' || '["ubuntu-24.04"]') }}
+    timeout-minutes: 45
+    env:
+      CI_COMPOSE_PROJECT: mediarr-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        if: runner.environment != 'self-hosted'
         with:
           python-version: '3.12'
+      - name: Confirm rootless runner and prepare development environment
+        if: runner.environment == 'self-hosted'
+        run: |
+          set -eu
+          test "$(id -un)" = github-runner
+          test ! -w /var/run/docker.sock
+          docker info --format '{{json .SecurityOptions}}' | grep -F '"name=rootless"'
+          CHROMIUM_PATH=/unused-in-host bash dev/setup.sh
       - name: Install development environment
+        if: runner.environment != 'self-hosted'
         run: bash dev/setup.sh
       - name: Install browser system dependencies
+        if: runner.environment != 'self-hosted'
         run: dev/node_modules/.bin/playwright install-deps chromium
       - name: Start Home Assistant
+        if: runner.environment != 'self-hosted'
         run: bash dev/start.sh
+      - name: Start isolated rootless Home Assistant
+        if: runner.environment == 'self-hosted'
+        run: |
+          override="$(mktemp "$RUNNER_TEMP/mediarr-compose.XXXXXXXX.yaml")"
+          printf '%s\n' 'services:' '  homeassistant:' '    ports: !reset []' > "$override"
+          docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml -f "$override" config --quiet
+          docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml -f "$override" up -d --wait --wait-timeout 240
+      - name: Record and test in matching Playwright container
+        if: runner.environment == 'self-hosted'
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD > dev/.runtime/test-commit.txt
+          docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml exec -T homeassistant python -c "import json; from importlib.metadata import version; from homeassistant.const import __version__; assert __version__ == '2026.11.1', __version__; print(json.dumps({'core': __version__, 'frontend': version('home-assistant-frontend')}))" > dev/.runtime/ha-version.json
+          docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml exec -T homeassistant python -m homeassistant --script check_config --config /config
+          ha="$(docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml ps -q homeassistant)"
+          test -n "$ha"
+          docker run --rm --init --shm-size=512m --network "container:$ha" \
+            -e HA_DEV_PORT=8123 -e PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+            -v "$GITHUB_WORKSPACE:/work" -w /work \
+            mcr.microsoft.com/playwright:v1.58.2-noble bash -ec '
+              node -e "const {chromium}=require(\"./dev/node_modules/playwright\"); const {execFileSync}=require(\"node:child_process\"); console.log(JSON.stringify({node:process.version,playwright:require(\"./dev/node_modules/playwright/package.json\").version,chromium:execFileSync(chromium.executablePath(),[\"--version\"],{encoding:\"utf8\"}).trim()}))" > dev/.runtime/browser-version.json
+              bash dev/test.sh
+            ' 2>&1 | tee dev/.runtime/test-output.log
       - name: Record and verify test target
+        if: runner.environment != 'self-hosted'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/dev/.runtime/browsers
         run: |
@@ -35,14 +75,20 @@ jobs:
           node -e "const {chromium}=require('./dev/node_modules/playwright'); const {execFileSync}=require('node:child_process'); console.log(JSON.stringify({node:process.version,playwright:require('./dev/node_modules/playwright/package.json').version,chromium:execFileSync(process.env.CHROMIUM_PATH || chromium.executablePath(),['--version'],{encoding:'utf8'}).trim()}))" \
             > dev/.runtime/browser-version.json
       - name: Check Home Assistant configuration
+        if: runner.environment != 'self-hosted'
         run: docker compose -p mediarr-card-dev -f dev/compose.yaml exec -T homeassistant python -m homeassistant --script check_config --config /config
       - name: Test real Home Assistant frontend
+        if: runner.environment != 'self-hosted'
         run: |
           set -o pipefail
           bash dev/test.sh 2>&1 | tee dev/.runtime/test-output.log
       - name: Capture service logs
         if: always()
-        run: docker compose -p mediarr-card-dev -f dev/compose.yaml logs --no-color > dev/.runtime/service.log
+        run: |
+          project=mediarr-card-dev
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then project="$CI_COMPOSE_PROJECT"; fi
+          mkdir -p dev/.runtime
+          docker compose -p "$project" -f dev/compose.yaml logs --no-color > dev/.runtime/service.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -67,4 +113,7 @@ jobs:
             dev/.runtime/service.log
       - name: Stop development instance
         if: always()
-        run: docker compose -p mediarr-card-dev -f dev/compose.yaml down
+        run: |
+          project=mediarr-card-dev
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then project="$CI_COMPOSE_PROJECT"; fi
+          docker compose -p "$project" -f dev/compose.yaml down
