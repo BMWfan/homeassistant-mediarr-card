@@ -43,7 +43,10 @@ jobs:
       - name: Start isolated rootless Home Assistant
         if: runner.environment == 'self-hosted'
         run: |
-          HA_DEV_PORT=0 docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml up -d --wait --wait-timeout 240
+          override="$(mktemp "$RUNNER_TEMP/mediarr-compose.XXXXXXXX.yaml")"
+          printf '%s\n' 'services:' '  homeassistant:' '    ports: !reset []' > "$override"
+          docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml -f "$override" config --quiet
+          docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml -f "$override" up -d --wait --wait-timeout 240
       - name: Record and test in matching Playwright container
         if: runner.environment == 'self-hosted'
         run: |
