@@ -34,31 +34,43 @@ local Home Assistant environment, requirements, overrides and test scope.
 - Unified overlay data/rendering lives in media-library.js. Update the module
   list in scripts/build-single-file.sh when adding bundle modules.
 
-## Project workflow
+## Agentic development
 
-Follow the active task's issue, acceptance criteria, and linked specifications
-alongside this file and [`.github/copilot-instructions.md`](.github/copilot-instructions.md).
-The former SDD-Light process in [`.github/SDD-LIGHT.md`](.github/SDD-LIGHT.md)
-is retained for historical specifications, not as the active workflow. Keep
-using project-owned specification artifacts where they are applicable. Preserve
-the development, testing, and safety requirements above. Do not edit CI or
-release workflows unless the issue explicitly requires it.
+Follow the [framework instructions](.github/copilot-instructions.md) and
+[project guide](docs/AGENTIC-DEVELOPMENT.md). Work on an isolated branch,
+open a draft PR and record acceptance criteria, verification and independent
+review there. Merge, publication and deployment each require explicit owner
+approval. Keep CI and release workflows unchanged unless explicitly in scope.
 
-## Token-efficient development
+## Mediarr Card requirements
 
-Use scoped context and compact handoffs. Locate relevant files before reading
-large content, and never trade test coverage or security for fewer tokens.
-Record token savings only when comparable measurements are actually available;
-otherwise report them as unmeasured. No external memory service is required.
+Use the synthetic Home Assistant/browser workflow documented in `dev/README.md`
+for UI and state-transition changes. Do not build or change the distributable
+bundle unless the requested change requires it. Preserve frontend/backend
+compatibility, product behavior, security policy, dependencies, CI, release
+workflows, and shipped artifacts unless explicitly in scope. Never expose or
+persist credentials, local Home Assistant authentication or storage, customer
+data, or raw logs containing sensitive information.
+State the required frontend and backend versions and services.
 
-## Reflexion Engine (pilot)
+### Iterating on a UI design
 
-The repository-local helper at [`.github/reflexion/`](.github/reflexion/README.md)
-is retained as separate adapter evidence for the existing pilot. It is not part
-of the active development workflow; do not retrieve or promote lessons unless a
-task explicitly requires that helper. Its tests and evidence remain distinct
-from product security checks and do not authorize CI, release, deployment, or
-merge changes.
+When the owner is still deciding how a UI should look or feel, keep the design
+round in one isolated draft PR. Use a short running note in the issue or PR:
+what are we trying, and what should the owner see or be able to do? Revise
+that note as the design changes.
+
+Check each experiment according to its effect. For a change to banner fade
+duration, inspect the transition in the UI. For a change to hover, focus, or
+tap behavior, test the affected input methods. If an experiment changes cache
+retention, resource use, or an action such as submitting a media request,
+check that behavior and its risks during the experiment.
+
+When the owner confirms the design, record the accepted behavior and criteria
+in the issue or PR. Complete one final review of the whole change: regression and
+accessibility checks, HACS build verification, and independent AI review.
+Design acceptance settles what to ship. Publishing a prerelease, deploying,
+and merging still require their respective explicit owner approvals.
 
 ## Process-only change exception (owner-approved, 2026-11-18)
 

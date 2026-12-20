@@ -106,14 +106,3 @@ it. Record a separate reflection only for a new failure, material review
 finding, or reusable security or architecture lesson, including a tested
 prevention; routine edits do not need one. Owner review and release decisions
 remain independent of this guidance.
-
-## Mediarr Card requirements
-
-Use the synthetic Home Assistant/browser workflow documented in `dev/README.md`
-for UI and state-transition changes. Do not build or change the distributable
-bundle unless the requested change requires it. Preserve frontend/backend
-compatibility, product behavior, security policy, dependencies, CI, release
-workflows, and shipped artifacts unless explicitly in scope. Never expose or
-persist credentials, local Home Assistant authentication or storage, customer
-data, or raw logs containing sensitive information. Historical SDD-Light
-material may explain linked decisions but is not the active workflow.
