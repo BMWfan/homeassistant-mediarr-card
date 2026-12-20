@@ -419,3 +419,58 @@ License
 
 
 ---
+
+## Notification links and local branding
+
+For tagged builds starting with 0.6.0-dev.21 the release contains both
+`mediarr-card.js` and the canonical `brand/icon.png` (asset name `icon.png`).
+HACS 2.0.5 selects the release assets when content_in_root is false. The
+resource URL remains unchanged. Untagged source checkouts and older JS-only
+downloads do not supply the logo. The logo needs no external requests at runtime.
+
+Example for one alert with a **fixed** movie ID and dashboard path. Replace the
+path and sensor with yours. Use one immutable target per notification.
+
+```yaml
+type: custom:alert-ticker-card
+overlay_mode: true
+overlay_layout: toast
+overlay_stack: true
+overlay_tap_action: true
+alerts:
+  - entity: binary_sensor.movie_12_added
+    state: "on"
+    message: Movie 12 is ready
+    overlay_source_name: Mediarr
+    overlay_source_logo: /hacsfiles/mediarr-card/icon.png
+    tap_action:
+      action: navigate
+      navigation_path: "/dashboard-media/medien?mediarr_source=plex&mediarr_entity=sensor.plex&media_type=movie&mediarr_id=12"
+```
+
+Generate each URL when the notification is created. For Plex use the exact
+configured sensor entity ID and the positive decimal `plex_id` from Mediarr
+sensor 0.8.0-dev.13 or newer. Movies use ratingKey and series use
+grandparentRatingKey. Alternatively use `?tmdb_id=123&media_type=tv` for a known
+TMDB match. Both forms require movie or tv. Duplicate parameters, ambiguous
+matches and unsupported sources are ignored. Data may arrive after navigation.
+The first matching card consumes the link, keeping unrelated parameters and
+the fragment. Missing items cannot open until they appear in the library.
+
+AlertTicker 1.3.34 evaluates navigation templates at **tap time**. Looking up
+data[0] then can open a newer film. For dynamic stacks from a single changing
+sensor, AlertTicker needs to snapshot a distinct action per notification
+([upstream context](https://github.com/djdevil/AlertTicker-Card/issues/257)).
+Use separate literal paths for stacked alerts or generate immutable navigation
+actions in the producer. Cancellation of a confirmation keeps the banner open.
+
+### Candidate verification
+
+Run the Node tests and, after npm ci in dev, run
+`node tests/e2e/notifications.mjs` with Playwright Chromium installed.
+In a disposable HA instance, test a fresh HACS candidate install and an upgrade
+from the previous tag. Verify the JS resource and PNG both load locally, the
+logo returns image/png and matches brand/icon.png, and the card still opens.
+Trigger two distinct movie/series alerts, click the older one first, check
+dismissal, reload, navigate from another dashboard and repeat in kiosk mode.
+Reinstall the previous tag to roll back. Candidate validation is pending.

@@ -1,4 +1,4 @@
-import { MediaLibraryView, CompactMediaView } from './media-library.js';
+import { MediaLibraryView, CompactMediaView, matchMediaLink, mediaEntriesForCard } from './media-library.js';
 import { CinemaLibraryView } from './cinema-library.js';
 import { cinemaStyles } from './cinema-styles.js';
 // main-card.js
@@ -75,7 +75,7 @@ function deriveVisibleSections(config) {
 }
 
 
-const MEDIARR_BUILD = '0.6.0-dev.20';
+const MEDIARR_BUILD = '0.6.0-dev.21';
 console.log(`[mediarr-card] build ${MEDIARR_BUILD} loaded`);
 
 class MediarrCard extends HTMLElement {
@@ -199,7 +199,48 @@ class MediarrCard extends HTMLElement {
     this._overlayOpener = null;
   }
 
+  connectedCallback() {
+    if (this._isExpandedView) return;
+    this._queueLink ||= () => {
+      if (this._linkPending || !location.search) return;
+      this._linkPending = true;
+      queueMicrotask(() => {
+        this._linkPending = false;
+        this._followMediaLink();
+      });
+    };
+    window.addEventListener('popstate', this._queueLink);
+    window.addEventListener('location-changed', this._queueLink);
+    this._queueLink();
+  }
+
+  _followMediaLink() {
+    if (!this.isConnected || !this._hass || !this.content || this._isExpandedView) return;
+    const url = new URL(location.href);
+    if (!url.searchParams.has('mediarr_id') && !url.searchParams.has('tmdb_id')) return;
+    if (!this._overlay && document.querySelector('mediarr-overlay-host')) return;
+    const view = this._overlay?.expanded._libraryView || this._libraryView;
+    const match = matchMediaLink(view?.entries || mediaEntriesForCard(this), url.searchParams);
+    if (!match) return;
+    const {entry,fields} = match;
+    // Consume synchronously before adding an overlay history entry or another card can react.
+    fields.forEach(field => url.searchParams.delete(field));
+    history.replaceState(history.state, '', url);
+    if (!view) {
+      this._openMediaOverlay({category:entry.watched && entry.stage === 'ready' ? 'library' : entry.stage,selectedKey:entry.key});
+    } else if (view.openDetails) {
+      view.openDetails(entry.key);
+    } else {
+      view.input.value = '';
+      view.category = entry.stage;
+      view.collectionFocusKey = view.selectedKey = entry.key;
+      view.render();
+    }
+  }
+
   disconnectedCallback() {
+    window.removeEventListener('popstate', this._queueLink);
+    window.removeEventListener('location-changed', this._queueLink);
     // Lovelace can temporarily move a card while reflowing the dashboard.
     queueMicrotask(() => {
       if (this.isConnected) return;
@@ -544,6 +585,7 @@ class MediarrCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    this._queueLink?.();
     if (!this.content) {
       this.initializeCard(hass);
     }

@@ -10,7 +10,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 
 test('HACS loads the reproducible standalone bundle from the repository root', async () => {
   const config = JSON.parse(await readFile(path.join(root, 'hacs.json'), 'utf8'));
-  assert.equal(config.content_in_root, true);
+  assert.equal(config.content_in_root, false);
   assert.equal(config.filename, 'mediarr-card.js');
   const sandbox = await mkdtemp(path.join(tmpdir(), 'mediarr-hacs-'));
   try {
@@ -39,4 +39,12 @@ test('HACS loads the reproducible standalone bundle from the repository root', a
   } finally {
     await rm(sandbox, {recursive:true, force:true});
   }
+});
+
+test('both release kinds publish the bundle and canonical PNG without root filtering', async () => {
+  const workflow = await readFile(path.join(root,'.github/workflows/release-on-main.yml'),'utf8');
+  assert.match(workflow,/fail_on_unmatched_files: true\s+files: \|\s+mediarr-card\.js\s+brand\/icon\.png/);
+  const icon = await readFile(path.join(root,'brand/icon.png'));
+  assert.equal(icon.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  assert.equal(icon.readUInt32BE(16),icon.readUInt32BE(20));
 });

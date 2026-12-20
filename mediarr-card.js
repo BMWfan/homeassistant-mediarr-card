@@ -319,7 +319,7 @@ function normalizeMediaItem(raw, provider = '', entityKey = '') {
   };
 }
 
-function mediaIdentifiers(item, provider, entityKey) {
+function mediaIdentifiers(item, provider, entityKey, entityId) {
   // Seerr request IDs are local IDs; only discovery payloads expose TMDB as `id`.
   const implicitTmdbId = provider === 'tmdb' || (provider === 'seer' && entityKey !== 'seer_entity');
   const ids = {
@@ -327,6 +327,9 @@ function mediaIdentifiers(item, provider, entityKey) {
     tvdb: mediaText(item.tvdb_id ?? item.tvdbId ?? item.ids?.tvdb),
     imdb: mediaText(item.imdb_id ?? item.imdbId ?? item.ids?.imdb),
   };
+  if (provider === 'plex' && /^[1-9][0-9]{0,18}$/.test(item.plex_id)) {
+    ids.plex = entityId + ':' + item.plex_id;
+  }
   for (const key of Object.keys(ids)) if (!ids[key] || ids[key] === '0') delete ids[key];
   return ids;
 }
@@ -348,7 +351,7 @@ function collectMediaLibrary(config, hass) {
       if (!raw || typeof raw !== 'object' || raw.title_default) return;
       const item = normalizeMediaItem(raw,provider,entityKey);
       if (!item.title) return;
-      records.push({item,index,entityKey,entityId,provider,kind:item.media_type,ids:mediaIdentifiers(item,provider,entityKey)});
+      records.push({item,index,entityKey,entityId,provider,kind:item.media_type,ids:mediaIdentifiers(item,provider,entityKey,entityId)});
     });
   }
   const remember = record => {
@@ -1090,6 +1093,26 @@ class MediaLibraryView {
       this.shell.append(dialog);dialog.showModal();
     });
   }
+}
+
+// A Plex rating key is local to one server. Match its original sensor reference.
+function matchMediaLink(entries, params) {
+  const fields = ['mediarr_source','mediarr_entity','mediarr_id','tmdb_id','media_type'];
+  if (fields.some(field => params.getAll(field).length > 1)) return null;
+  const kind = params.get('media_type');
+  if (!['movie','tv'].includes(kind)) return null;
+  const plex = params.has('mediarr_id');
+  const id = params.get(plex ? 'mediarr_id' : 'tmdb_id');
+  if (!/^[1-9][0-9]{0,18}$/.test(id)) return null;
+  const entity = params.get('mediarr_entity');
+  if (plex) {
+    if (params.get('mediarr_source') !== 'plex' || !/^sensor\.[a-z0-9_]+$/.test(entity) || params.has('tmdb_id')) return null;
+  } else if (params.has('mediarr_source') || params.has('mediarr_entity')) return null;
+  const matches = entries.filter(entry => entry.kind === kind && (plex
+    ? entry.refs.some(ref => ref.provider === 'plex' && ref.entityId === entity &&
+        String(ref.item.plex_id) === id && ref.item.media_type === kind)
+    : String(entry.ids.tmdb) === id));
+  return matches.length === 1 ? {entry:matches[0], fields} : null;
 }
 
 // ---- cinema-library.js ----
@@ -4732,7 +4755,7 @@ function deriveVisibleSections(config) {
 }
 
 
-const MEDIARR_BUILD = '0.6.0-dev.20';
+const MEDIARR_BUILD = '0.6.0-dev.21';
 console.log(`[mediarr-card] build ${MEDIARR_BUILD} loaded`);
 
 class MediarrCard extends HTMLElement {
@@ -4856,7 +4879,48 @@ class MediarrCard extends HTMLElement {
     this._overlayOpener = null;
   }
 
+  connectedCallback() {
+    if (this._isExpandedView) return;
+    this._queueLink ||= () => {
+      if (this._linkPending || !location.search) return;
+      this._linkPending = true;
+      queueMicrotask(() => {
+        this._linkPending = false;
+        this._followMediaLink();
+      });
+    };
+    window.addEventListener('popstate', this._queueLink);
+    window.addEventListener('location-changed', this._queueLink);
+    this._queueLink();
+  }
+
+  _followMediaLink() {
+    if (!this.isConnected || !this._hass || !this.content || this._isExpandedView) return;
+    const url = new URL(location.href);
+    if (!url.searchParams.has('mediarr_id') && !url.searchParams.has('tmdb_id')) return;
+    if (!this._overlay && document.querySelector('mediarr-overlay-host')) return;
+    const view = this._overlay?.expanded._libraryView || this._libraryView;
+    const match = matchMediaLink(view?.entries || mediaEntriesForCard(this), url.searchParams);
+    if (!match) return;
+    const {entry,fields} = match;
+    // Consume synchronously before adding an overlay history entry or another card can react.
+    fields.forEach(field => url.searchParams.delete(field));
+    history.replaceState(history.state, '', url);
+    if (!view) {
+      this._openMediaOverlay({category:entry.watched && entry.stage === 'ready' ? 'library' : entry.stage,selectedKey:entry.key});
+    } else if (view.openDetails) {
+      view.openDetails(entry.key);
+    } else {
+      view.input.value = '';
+      view.category = entry.stage;
+      view.collectionFocusKey = view.selectedKey = entry.key;
+      view.render();
+    }
+  }
+
   disconnectedCallback() {
+    window.removeEventListener('popstate', this._queueLink);
+    window.removeEventListener('location-changed', this._queueLink);
     // Lovelace can temporarily move a card while reflowing the dashboard.
     queueMicrotask(() => {
       if (this.isConnected) return;
@@ -5201,6 +5265,7 @@ class MediarrCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    this._queueLink?.();
     if (!this.content) {
       this.initializeCard(hass);
     }
