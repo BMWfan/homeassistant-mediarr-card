@@ -1,0 +1,111 @@
+// Exercise the real preview modules without contacting an image or video provider.
+import {chromium} from '../../dev/node_modules/playwright/index.mjs';
+import {readFile} from 'node:fs/promises';
+import assert from 'node:assert/strict';
+
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox','--disable-dev-shm-usage']});
+try {
+  const page=await browser.newPage();
+  const modules=['/plyr-vendor.js','/trailer-player.js','/media-library.js','/media-metadata.js','/cinema-library.js','/cinema-styles.js'];
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  // Only the YouTube API is simulated. Run the shipped Plyr code in its real sandbox.
+  let fail=false;
+  const sdk=`window.YT={Player:class {
+    constructor(el,options){
+      this.o=options;
+      if(options.host!=='https://www.youtube-nocookie.com'||options.videoId!=='abcdefghijk')throw Error('wrong provider');
+      const frame=document.createElement('iframe');
+      frame.src=options.host+'/embed/'+options.videoId;
+      el.appendChild(frame);
+      setTimeout(()=>options.events.onReady({target:this}),10);
+    }
+    getDuration(){return 120} getCurrentTime(){return 0} getPlaybackRate(){return 1}
+    getAvailablePlaybackRates(){return [1]} getVideoLoadedFraction(){return 1}
+    getVideoUrl(){return 'https://www.youtube.com/watch?v=abcdefghijk'}
+    mute(){} unMute(){} setVolume(){} setPlaybackRate(){} seekTo(){} stopVideo(){}
+    playVideo(){document.body.dataset.played='yes'}
+    pauseVideo(){document.body.dataset.paused='yes'}
+  }};
+  window.onYouTubeIframeAPIReady();`;
+  let release,started;
+  const requested=new Promise(resolve=>{started=resolve;});
+  const stalled=new Promise(resolve=>{release=resolve;});
+  await page.route('**/*',async route=>{
+    const url=new URL(route.request().url());
+    if(url.href==='https://www.youtube.com/iframe_api')return route.fulfill({contentType:'text/javascript',body:fail?"parent.postMessage('mediarr-trailer:failed','*')":sdk});
+    if(url.hostname==='www.youtube-nocookie.com')return route.fulfill({contentType:'text/html',body:'Video fixture'});
+    if(url.origin!=='https://preview.invalid')return route.abort();
+    if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:'<main></main>'});
+    if(modules.includes(url.pathname))return route.fulfill({contentType:'text/javascript',body:await readFile(new URL('../..'+url.pathname,import.meta.url))});
+    if(url.pathname==='/slow'){started();await stalled;}
+    return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"/>'});
+  });
+  await page.goto('https://preview.invalid/?syntheticDashboard=1');
+  await page.evaluate(async()=>{
+    const {CinemaLibraryView}=await import('/cinema-library.js');
+    const {cinemaStyles}=await import('/cinema-styles.js');
+    const shell=document.querySelector('main').attachShadow({mode:'open'});
+    shell.innerHTML='<style>'+cinemaStyles+'</style><button>Trailer</button><div class="cinema-hero-backdrop"></div>';
+    const view=Object.create(CinemaLibraryView.prototype);
+    Object.assign(view,{shell,label:de=>de});
+    const opener=shell.querySelector('button');
+    opener.onclick=()=>view.showTrailer({title:'Die Odyssee'},'https://www.youtube.com/watch?v=abcdefghijk',opener);
+  });
+  const button=page.getByRole('button',{name:'Trailer',exact:true});
+  const modal=page.locator('.cinema-trailer-window');
+  for(const [width,height,close] of [[1440,900,'Escape'],[390,844,'button'],[844,390,'backdrop']]){
+    await page.setViewportSize({width,height});
+    await button.click();
+    await modal.locator('iframe').waitFor();
+    const player=modal.frameLocator('iframe');
+    assert.equal(await modal.locator('iframe').getAttribute('sandbox'),'allow-scripts');
+    await player.locator('.plyr__controls').waitFor({timeout:4500});
+    assert.ok(await player.locator('body').evaluate(()=>{try{void parent.document;return false;}catch{return true;}}));
+    assert.ok(await player.locator('body').evaluate(()=>![document.baseURI,document.referrer].some(value=>value.includes('syntheticDashboard'))),'dashboard query must remain private');
+    assert.ok(await player.locator('.plyr__controls svg:visible').first().evaluate(svg=>svg.getBBox().width>0),'local controls need visible icons');
+    if(width===1440){
+      const full=player.locator('[data-plyr=fullscreen]');
+      await full.click({timeout:2000});
+      await page.waitForFunction(()=>!!document.fullscreenElement,null,{timeout:2000});
+      await full.click({timeout:2000});
+      await page.waitForFunction(()=>!document.fullscreenElement,null,{timeout:2000});
+    }
+    assert.equal(await player.locator('.plyr').evaluate(el=>getComputedStyle(el).getPropertyValue('--plyr-color-main').trim()),'#6ce6ed');
+    await player.locator('.plyr__controls [data-plyr=play]').click({timeout:2000});
+    assert.equal(await player.locator('body').getAttribute('data-played'),'yes');
+    assert.ok(await modal.evaluate(el=>el.matches(':modal') && getComputedStyle(el,'::backdrop').backdropFilter.includes('blur')));
+    const rect=await modal.boundingBox();
+    assert.ok(Math.abs(rect.x+rect.width/2-width/2)<2 && Math.abs(rect.y+rect.height/2-height/2)<2);
+    assert.ok(rect.width<=width && rect.height<=height);
+    if(close==='Escape')await page.keyboard.press('Escape');
+    if(close==='button')await modal.locator('button').click();
+    if(close==='backdrop')await page.mouse.click(4,4);
+    assert.equal(await modal.count(),0);
+    assert.ok(await button.evaluate(el=>el.matches(':focus')));
+  }
+  fail=true;
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.setViewportSize({width:1280,height:768});
+  await button.click();
+  await modal.waitFor({timeout:2000});
+  await modal.locator('iframe:not([sandbox])').waitFor({timeout:3000});
+  assert.match(await modal.locator('iframe').getAttribute('src'),/^https:\/\/www\.youtube-nocookie\.com\/embed\/abcdefghijk/);
+  await modal.locator('button').click();
+  const result=page.evaluate(async()=>{
+    const {prepareMediaPreview,setMediaBackdrop}=await import('/media-library.js');
+    const target=document.querySelector('main').shadowRoot.querySelector('.cinema-hero-backdrop');
+    const entry={key:'film',banner:'/slow',poster:'/poster'},card={};
+    target.style.backgroundImage='url("/previous")';
+    const url=await prepareMediaPreview(card,entry,()=>true);
+    setMediaBackdrop(target,entry,card,url);
+    return target.style.backgroundImage;
+  });
+  await requested;
+  await page.waitForTimeout(5200);
+  assert.match(await page.locator('.cinema-hero-backdrop').evaluate(el=>el.style.backgroundImage),/previous/);
+  release();
+  assert.match(await result,/slow/);
+  assert.deepEqual(errors,[]);
+  console.log('PASS: modal positioning, backdrop, focus, dismissal and preview recovery');
+} finally {await browser.close();}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mediaBackdropImages, preloadMediaBackdrops, retainMediaBackdrops, setMediaBackdrop } from '../media-library.js';
+import { prioritizeMediaBanner, prepareMediaPreview, mediaBackdropImages, preloadMediaBackdrops, retainMediaBackdrops, setMediaBackdrop } from '../media-library.js';
 
 test('visible backdrop recovers at the same URL after a temporary outage', async () => {
  const original=globalThis.Image, requests=[];
@@ -92,4 +92,48 @@ test('landscape alternatives survive preferred source failure without choosing t
 test('invalid URLs and poster duplicates are excluded from landscape candidates',()=>{
  assert.deepEqual(mediaBackdropImages({banner:'javascript:alert(1)',poster:'/poster.svg',item:{fanart:'//external.invalid/art',backdrop:'/poster.svg'},refs:[{item:{banner:null}},{item:{fanart:'https://example.invalid/backdrop.jpg'}}]}),['https://example.invalid/backdrop.jpg']);
  assert.deepEqual(mediaBackdropImages(undefined),[]);
+});
+
+test('hover intent advances the queued banner without showing a poster or adding preload slots', async t => {
+ const original=globalThis.Image, pending=new Map(), requests=[];
+ globalThis.Image=class {set src(url){requests.push(url);pending.set(url,this);}};
+ t.after(()=>{if(original===undefined)delete globalThis.Image;else globalThis.Image=original;});
+ const films=Array.from({length:6},(_,i)=>({key:String(i),banner:'/wide'+i,poster:'/poster'+i}));
+ const card={};
+ retainMediaBackdrops(card,'cinema',films);
+ prioritizeMediaBanner(card,films[5]);
+ assert.deepEqual(requests,['/wide0','/wide1','/wide2']);
+ pending.get('/wide0').onload();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(requests[3],'/wide5');
+ const active=prepareMediaPreview(card,films[5],()=>true);
+ await new Promise(resolve=>setTimeout(resolve,240));
+ assert.equal(requests.length,4);
+ assert.equal(pending.get('/wide5').fetchPriority,'high');
+ retainMediaBackdrops(card,'cinema',[]);
+ for(const image of pending.values())image.onload?.();
+ assert.equal(await active,'/wide5');
+});
+
+test('leaving a slow preview before the grace period skips fallback work', async t => {
+ const original=globalThis.Image, requests=[];
+ let image,current=true;
+ globalThis.Image=class {set src(url){requests.push(url);image=this;}};
+ t.after(()=>{if(original===undefined)delete globalThis.Image;else globalThis.Image=original;});
+ const preview=prepareMediaPreview({},{banner:'/slow',poster:'/poster'},()=>current);
+ current=false;
+ await new Promise(resolve=>setTimeout(resolve,240));
+ image.onload();
+ assert.equal(await preview,undefined);
+ assert.deepEqual(requests,['/slow']);
+});
+
+test('fast and warm previews do not request fallback artwork', async t => {
+ const original=globalThis.Image, requests=[];
+ globalThis.Image=class {set src(url){requests.push(url);queueMicrotask(()=>this.onload?.());}};
+ t.after(()=>{if(original===undefined)delete globalThis.Image;else globalThis.Image=original;});
+ const entry={key:'fast',banner:'/fast',poster:'/poster'},card={};
+ for(let i=0;i<2;i++)assert.equal(await prepareMediaPreview(card,entry,()=>true),'/fast');
+ await new Promise(resolve=>setTimeout(resolve,220));
+ assert.deepEqual(requests,['/fast']);
 });

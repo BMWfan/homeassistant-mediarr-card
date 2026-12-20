@@ -89,11 +89,22 @@ function loadBackdrop(card, url) {
       finished = true;
       clearTimeout(timer);
       image.onload = image.onerror = null;
+      record.previewActive = null;
       record.ready = ready;
       if (!ready && images.get(url) === record) images.delete(url);
       resolve(ready);
     };
-    const timer = setTimeout(() => finish(false), 5000);
+    // Keep listening while the pointer or keyboard focus is still here.
+    // Once abandoned, free the preload slot on the next timeout check.
+    const expire=()=>{
+      if(record.previewActive?.()) {
+        timer=setTimeout(expire,5000);
+        return;
+      }
+      record.timedOut=true;
+      finish(false);
+    };
+    let timer=setTimeout(expire,5000);
     image.onerror = () => finish(false);
     image.onload = () => {
       if (image.decode) image.decode().then(() => finish(true), () => finish(false));
@@ -130,11 +141,30 @@ export function retainMediaBackdrops(card, group, entries) {
   pump();
 }
 
+// Move hover intent ahead of background work without bypassing the
+// three-request preload limit or starting downloads on a pointer sweep.
+export function prioritizeMediaBanner(card,entry) {
+  const url=mediaBackdropImages(entry)[0];
+  if(!url)return;
+  const queue=card._backdropSelection?.queue;
+  const index=queue?.indexOf(url);
+  if(index>0)queue.unshift(...queue.splice(index,1));
+  const pending=card._backdropImages?.get(url);
+  if(pending && !pending.ready)pending.image.fetchPriority='high';
+}
+
 export async function prepareMediaPreview(card,entry,current) {
   const candidates=new Set([...mediaBackdropImages(entry),card._mediaBackdropCache?.get(entry.key),mediaImage(entry.poster)]);
   for(const url of candidates) {
     if(!current())return;
-    if(url && await loadBackdrop(card,url).promise)return url;
+    if(!url)continue;
+    const record=loadBackdrop(card,url);
+    if(!record.ready) {
+      record.previewActive=current;
+      record.image.fetchPriority='high';
+    }
+    if(await record.promise)return current() ? url : undefined;
+    if(record.timedOut)return null;
   }
 }
 
