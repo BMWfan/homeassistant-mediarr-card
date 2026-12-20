@@ -1,3 +1,4 @@
+import { mountTrailerPlayer } from './trailer-player.js';
 import {MediaLibraryView, mediaEntriesForCard, mediaText, mediaNames, mediaImage, mediaBackdropImages, preloadMediaBackdrops, retainMediaBackdrops, prioritizeMediaBanner, prepareMediaPreview, setMediaBackdrop, mediaDownload, escapeMediaHtml, downloadBadge, hasUnwatchedMedia, seriesEpisodeLabel, metadataNamespace, mediaAddedTimestamp, inMediaLibrary} from './media-library.js';
 
 const esc=escapeMediaHtml;
@@ -416,7 +417,8 @@ export class CinemaLibraryView extends MediaLibraryView {
     const window=this.trailerWindow=document.createElement('dialog');
     window.className='cinema-trailer-window';window.setAttribute('role','dialog');
     window.setAttribute('aria-label',this.label('Trailer','Trailer')+' · '+entry.title);
-    window.innerHTML=`<header><strong>${esc(entry.title)}</strong><button class="cinema-trailer-close" type="button" aria-label="${esc(this.label('Trailer schließen','Close trailer'))}">✕</button></header><iframe title="${esc(this.label('Trailer zu ','Trailer for ')+entry.title)}" src="https://www.youtube-nocookie.com/embed/${match[1]}?autoplay=1&playsinline=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(this.label('Falls das Video hier nicht abspielt: Auf YouTube öffnen','If the video cannot play here: Open on YouTube'))}</a>`;
+    window.innerHTML=`<header><strong>${esc(entry.title)}</strong><button class="cinema-trailer-close" type="button" aria-label="${esc(this.label('Trailer schließen','Close trailer'))}">✕</button></header><iframe title="${esc(this.label('Trailer zu ','Trailer for ')+entry.title)}" src="https://www.youtube-nocookie.com/embed/${match[1]}?autoplay=1&playsinline=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(this.label('Auf YouTube öffnen ↗','Open on YouTube ↗'))}</a>`;
+    this.disposeTrailer=mountTrailerPlayer(window.querySelector('iframe'),match[1],this.label('de','en'),()=>this.closeTrailer());
     window.querySelector('button').onclick=()=>this.closeTrailer();
     window.oncancel=event=>{event.preventDefault();this.closeTrailer();};
     window.onclick=event=>{
@@ -432,6 +434,7 @@ export class CinemaLibraryView extends MediaLibraryView {
 
   closeTrailer() {
     if(!this.trailerWindow)return;
+    this.disposeTrailer?.();this.disposeTrailer=null;
     this.trailerWindow.querySelector('iframe')?.remove();
     this.trailerWindow.close();
     this.trailerWindow.remove();this.trailerWindow=null;

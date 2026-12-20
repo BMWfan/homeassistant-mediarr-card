@@ -6,6 +6,8 @@ SOURCE_MAIN="$ROOT_DIR/mediarr-card.main.js"
 OUTPUT_FILE="$ROOT_DIR/mediarr-card.js"
 
 MODULES=(
+  "plyr-vendor.js"
+  "trailer-player.js"
   "media-metadata.js"
   "media-library.js"
   "cinema-library.js"
