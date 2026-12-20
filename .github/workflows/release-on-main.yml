@@ -97,3 +97,7 @@ jobs:
           generate_release_notes: true
           prerelease: ${{ inputs.release_kind != 'stable' }}
           make_latest: ${{ inputs.release_kind == 'stable' && 'true' || 'false' }}
+          fail_on_unmatched_files: true
+          files: |
+            mediarr-card.js
+            brand/icon.png

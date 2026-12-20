@@ -1,1 +1,1 @@
-{"name":"mediarr-card-dev","private":true,"type":"module","scripts":{"test":"node ../tests/e2e/mediarr.mjs"},"devDependencies":{"playwright":"1.58.2"}}
+{"name":"mediarr-card-dev","private":true,"type":"module","scripts":{"test":"node ../tests/e2e/notifications.mjs && node ../tests/e2e/mediarr.mjs"},"devDependencies":{"playwright":"1.58.2"}}

@@ -1,6 +1,6 @@
 {
   "name": "Mediarr Card",
   "filename": "mediarr-card.js",
-  "content_in_root": true,
+  "content_in_root": false,
   "render_readme": true
 }
