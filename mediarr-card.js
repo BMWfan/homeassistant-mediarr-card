@@ -143,11 +143,22 @@ function loadBackdrop(card, url) {
       finished = true;
       clearTimeout(timer);
       image.onload = image.onerror = null;
+      record.previewActive = null;
       record.ready = ready;
       if (!ready && images.get(url) === record) images.delete(url);
       resolve(ready);
     };
-    const timer = setTimeout(() => finish(false), 5000);
+    // Keep listening while the pointer or keyboard focus is still here.
+    // Once abandoned, free the preload slot on the next timeout check.
+    const expire=()=>{
+      if(record.previewActive?.()) {
+        timer=setTimeout(expire,5000);
+        return;
+      }
+      record.timedOut=true;
+      finish(false);
+    };
+    let timer=setTimeout(expire,5000);
     image.onerror = () => finish(false);
     image.onload = () => {
       if (image.decode) image.decode().then(() => finish(true), () => finish(false));
@@ -184,11 +195,30 @@ function retainMediaBackdrops(card, group, entries) {
   pump();
 }
 
+// Move hover intent ahead of background work without bypassing the
+// three-request preload limit or starting downloads on a pointer sweep.
+function prioritizeMediaBanner(card,entry) {
+  const url=mediaBackdropImages(entry)[0];
+  if(!url)return;
+  const queue=card._backdropSelection?.queue;
+  const index=queue?.indexOf(url);
+  if(index>0)queue.unshift(...queue.splice(index,1));
+  const pending=card._backdropImages?.get(url);
+  if(pending && !pending.ready)pending.image.fetchPriority='high';
+}
+
 async function prepareMediaPreview(card,entry,current) {
   const candidates=new Set([...mediaBackdropImages(entry),card._mediaBackdropCache?.get(entry.key),mediaImage(entry.poster)]);
   for(const url of candidates) {
     if(!current())return;
-    if(url && await loadBackdrop(card,url).promise)return url;
+    if(!url)continue;
+    const record=loadBackdrop(card,url);
+    if(!record.ready) {
+      record.previewActive=current;
+      record.image.fetchPriority='high';
+    }
+    if(await record.promise)return current() ? url : undefined;
+    if(record.timedOut)return null;
   }
 }
 
@@ -1378,11 +1408,17 @@ class CinemaLibraryView extends MediaLibraryView {
     const upcoming=this.upcomingMode==='all'?this.sourceEntries('upcoming'):this.entries.filter(entry=>entry.stage==='waiting'&&!mediaDownload(entry));
     const hero=[...own,...trending,...personal,...upcoming].find(entry=>entry.key===this.heroKey)||own[0]||trending[0];
     this.heroKey=hero?.key;
-    retainMediaBackdrops(this.card,'cinema',[
-      ...own.slice(0,this.railLimits.library||24),
-      ...trending.slice(0,this.railLimits.trending||24),
-      ...upcoming.slice(0,12)
-    ]);
+    // Interleave rails so discovery never waits behind the entire library.
+    const rails=[
+      own.slice(0,this.railLimits.library||24),
+      trending.slice(0,this.railLimits.trending||24),
+      personal.slice(0,this.railLimits.personal||24),
+      upcoming.slice(0,12)
+    ];
+    const artwork=[];
+    const longest=Math.max(...rails.map(rail=>rail.length));
+    for(let i=0;i<longest;i++)for(const rail of rails)if(rail[i])artwork.push(rail[i]);
+    retainMediaBackdrops(this.card,'cinema',artwork);
     const options=[['recent',this.label('Zuletzt hinzugefügt','Recently added')],['unwatched',this.label('Noch nicht gesehen','Unwatched')],['started',this.label('Angefangen','Started')]];
     const homeMarkup=`${hero?this.heroMarkup(hero):`<section class="cinema-hero cinema-hero-empty"><div class="cinema-hero-copy"><h1>${esc(this.label('Dein nächster Filmabend','Your next movie night'))}</h1><p>${esc(this.label('Durchsuche Filme und Serien oder lade deine Plex-Mediathek.','Search movies and series or load your Plex library.'))}</p><button type="button" class="cinema-reload">${esc(this.label('Mediathek laden','Load library'))}</button></div></section>`}
       <section class="cinema-library-section"><div class="cinema-section-heading"><h2>${esc(this.label('Aus deiner Mediathek','From your library'))}</h2><div class="cinema-filters"><label><span class="sr-only">${esc(this.label('Auswahl','Selection'))}</span><select class="cinema-selection">${options.map(([key,title])=>`<option value="${key}" ${this.selection===key?'selected':''}>${esc(title)}</option>`).join('')}${this.collections.length?`<optgroup label="Plex">${this.collections.map(c=>`<option value="collection:${esc(c.id)}" ${this.selection==='collection:'+c.id?'selected':''}>${esc(c.title)}</option>`).join('')}</optgroup>`:''}</select></label><label><span class="sr-only">${esc(this.label('Medientyp','Media type'))}</span><select class="cinema-kind">${[['all',this.label('Filme & Serien','Movies & series')],['movie',this.label('Filme','Movies')],['tv',this.label('Serien','Series')]].map(([key,title])=>`<option value="${key}" ${this.kind===key?'selected':''}>${esc(title)}</option>`).join('')}</select></label><label><span class="sr-only">Genre</span><select class="cinema-genre"><option value="">Genre</option>${genres.map(g=>`<option value="${esc(g)}" ${this.genre===g?'selected':''}>${esc(g)}</option>`).join('')}</select></label><label class="cinema-unseen"><input type="checkbox" ${this.unseen||this.selection==='unwatched'?'checked':''} ${this.selection==='unwatched'?'disabled':''}>${esc(this.label('Ungesehen','Unwatched'))}</label></div></div>${this.selection.startsWith('collection:')&&this.collectionLoading?`<p role="status">${esc(this.label('Sammlung wird geladen …','Loading collection …'))}</p>`:this.selection.startsWith('collection:')&&this.collectionError?`<p role="status">${esc(this.label('Plex-Sammlung nicht erreichbar.','Plex collection unavailable.'))}</p>`:''}${this.rail('library',own)}</section>
@@ -1390,7 +1426,7 @@ class CinemaLibraryView extends MediaLibraryView {
       <section class="cinema-upcoming"><div class="cinema-section-heading"><h2>${esc(this.label('Demnächst','Coming soon'))}</h2><label><span class="sr-only">${esc(this.label('Kommende Titel','Upcoming titles'))}</span><select class="cinema-upcoming-mode"><option value="tracked" ${this.upcomingMode==='tracked'?'selected':''}>${esc(this.label('Deine vorgemerkten Titel','Your tracked titles'))}</option><option value="all" ${this.upcomingMode==='all'?'selected':''}>${esc(this.label('Kommende Veröffentlichungen','Upcoming releases'))}</option></select></label></div><div class="cinema-upcoming-rail">${upcoming.slice(0,12).map(entry=>`<button type="button" class="cinema-upcoming-card" data-select-key="${esc(entry.key)}"><span>${entry.banner||entry.poster?`<img src="${esc(entry.banner||entry.poster)}" alt="" loading="lazy">`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}</span><strong>${esc(entry.title)}</strong><small>${esc(this.releaseLabel(entry))}</small></button>`).join('')||`<p class="cinema-empty">${esc(this.label('Keine kommenden Titel in dieser Auswahl.','No upcoming titles in this selection.'))}</p>`}</div></section>
       <section class="cinema-downloads"><div class="cinema-section-heading"><h2>${esc(this.label('Wird gerade geladen','Downloading'))}</h2><button type="button" class="cinema-reload">${esc(this.label('Aktualisieren','Refresh'))}</button></div><div class="cinema-download-grid">${downloads.map(entry=>`<button class="cinema-download-item" type="button" data-select-key="${esc(entry.key)}">${entry.poster?`<img src="${esc(entry.poster)}" alt="" loading="lazy">`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}<span><strong>${esc(entry.title)}</strong>${downloadBadge(entry,this.label.bind(this))}</span></button>`).join('')||`<p class="cinema-empty">${esc(this.label('Gerade keine aktiven Downloads.','No active downloads.'))}</p>`}</div></section>`;
     const signature=homeMarkup+JSON.stringify([hero?.key,mediaBackdropImages(hero),hero?.poster]);
-    this.checkArtworkMetadata([hero,...upcoming.slice(0,12),...own.slice(0,24),...trending.slice(0,24)]);
+    this.checkArtworkMetadata([hero,...artwork.slice(0,84)]);
     if(this.homeSignature===signature)return;
     if(!hero)setMediaBackdrop(this.home.querySelector('.cinema-hero-backdrop'),null,this.card);
     this.homeSignature=signature;patchCinemaDOM(this.home,homeMarkup);
@@ -1435,13 +1471,14 @@ class CinemaLibraryView extends MediaLibraryView {
       cancelPreview();
       if(key===this.heroKey || event.pointerType==='touch')return;
       this.previewPoster=poster;
+      prioritizeMediaBanner(this.card,this.entries.find(item=>item.key===key));
       const current=()=>this.previewPoster===poster && poster.isConnected && !this.home.hidden && !this.detailKey && !this.input.value.trim();
       this.previewTimer=setTimeout(async()=>{
         if(!current())return;
         const entry=this.entries.find(item=>item.key===key);
         if(!entry)return;
         const url=await prepareMediaPreview(this.card,entry,current);
-        if(!current())return;
+        if(!current() || url===null)return;
         this.preparedPreview=url;
         this.heroKey=key;
         this.render();
@@ -1523,19 +1560,27 @@ class CinemaLibraryView extends MediaLibraryView {
     const match=/^https:\/\/www\.youtube\.com\/watch\?v=([A-Za-z0-9_-]{11})$/.exec(url);
     if(!match)return;
     this.closeTrailer();this.trailerOpener=opener;
-    const window=this.trailerWindow=document.createElement('section');
+    const window=this.trailerWindow=document.createElement('dialog');
     window.className='cinema-trailer-window';window.setAttribute('role','dialog');
     window.setAttribute('aria-label',this.label('Trailer','Trailer')+' · '+entry.title);
     window.innerHTML=`<header><strong>${esc(entry.title)}</strong><button class="cinema-trailer-close" type="button" aria-label="${esc(this.label('Trailer schließen','Close trailer'))}">✕</button></header><iframe title="${esc(this.label('Trailer zu ','Trailer for ')+entry.title)}" src="https://www.youtube-nocookie.com/embed/${match[1]}?autoplay=1&playsinline=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(this.label('Falls das Video hier nicht abspielt: Auf YouTube öffnen','If the video cannot play here: Open on YouTube'))}</a>`;
     window.querySelector('button').onclick=()=>this.closeTrailer();
+    window.oncancel=event=>{event.preventDefault();this.closeTrailer();};
+    window.onclick=event=>{
+      if(event.target!==window)return;
+      const rect=window.getBoundingClientRect();
+      if(event.clientX<rect.left || event.clientX>rect.right || event.clientY<rect.top || event.clientY>rect.bottom)this.closeTrailer();
+    };
     this.trailerKeyHandler=event=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();this.closeTrailer();}};
     this.shell.addEventListener('keydown',this.trailerKeyHandler,true);
-    this.shell.append(window);window.querySelector('button').focus({preventScroll:true});
+    this.shell.append(window);
+    window.showModal();
   }
 
   closeTrailer() {
     if(!this.trailerWindow)return;
     this.trailerWindow.querySelector('iframe')?.remove();
+    this.trailerWindow.close();
     this.trailerWindow.remove();this.trailerWindow=null;
     this.shell.removeEventListener('keydown',this.trailerKeyHandler,true);
     this.trailerKeyHandler=null;
@@ -1669,13 +1714,23 @@ const cinemaStyles = `
   .cinema-episode-status { color:#6ce6ed; line-height:1.5; font-size:.75rem; }
   .library-trailer { display:inline-block; color:#6ce6ed; border:1px solid #34586b; border-radius:7px; padding:8px 12px; margin:8px 0; text-decoration:none; }
   .library-actions { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
-  .cinema-trailer-window { position:fixed; right:20px; bottom:20px; width:min(480px,calc(100vw - 24px)); z-index:1000; background:#101923; color:#f1f7fb; border:1px solid #3f5e70; border-radius:12px; box-shadow:0 14px 70px #000b; overflow:hidden; }
+  .cinema-trailer-window { position:fixed; inset:0; margin:auto; padding:0; box-sizing:border-box; width:min(920px,calc(100vw - 32px)); max-height:calc(100vh - 24px); background:#101923; color:#f1f7fb; border:1px solid #3f5e70; border-radius:12px; box-shadow:0 18px 80px #06132688; overflow:auto; }
   .cinema-trailer-window header { display:flex; align-items:center; gap:12px; padding:8px 12px; }
   .cinema-trailer-window strong { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .cinema-trailer-close { background:transparent; border:0; color:#eff8fc; padding:8px; cursor:pointer; }
   .cinema-trailer-window iframe { display:block; width:100%; aspect-ratio:16/9; border:0; background:#000; }
   .cinema-trailer-window > a { display:block; padding:10px 12px; font-size:.75rem; color:#81e4ed; }
-  @media (max-width:700px) { .cinema-trailer-window { right:12px; bottom:max(12px,env(safe-area-inset-bottom)); } }
+  .cinema-trailer-window::backdrop {
+    background:rgba(196,212,226,.38);
+    -webkit-backdrop-filter:blur(15px) saturate(.65);
+    backdrop-filter:blur(15px) saturate(.65);
+  }
+  @supports (height:100dvh) {
+    .cinema-trailer-window {
+      width:min(920px,calc(100vw - 32px),max(280px,calc((100dvh - 132px) * 16 / 9)));
+      max-height:calc(100dvh - 24px);
+    }
+  }
   .library-episode-status { color:#6ce6ed; line-height:1.6; }
   .cinema-unseen:has(input:disabled) { opacity:.45; cursor:default; }
   .cinema-rail { display:grid; grid-auto-flow:column; grid-auto-columns:calc((100% - 5 * 14px) / 6); gap:14px; overflow-x:auto; padding:3px 3px 12px; scroll-snap-type:x proximity; scrollbar-width:thin; scrollbar-color:#344957 transparent; align-items:start; }
