@@ -1,5 +1,9 @@
 # Development environment
 
+For implementation tasks use the [shared ADF skill](.agents/skills/adf/SKILL.md)
+and the pinned native session launcher. Apply the same checks to every coding
+agent. Record any unavailable native steps and retain all project gates.
+
 ## Release policy
 
 - Publish a HACS-installable developer prerelease from the working branch before
