@@ -1,4 +1,4 @@
-# Cinema dev.5 prerelease verification (SDD-Light M)
+# Cinema dev.5 prerelease verification
 
 Related: #20, #27 (resolved conflict/test evidence), #21 (workflow governance).
 

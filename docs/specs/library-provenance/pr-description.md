@@ -1,6 +1,6 @@
 Seerr request status 4 (FAILED) currently puts a request-only title in the ready library and labels it Available. Separate request status from explicit media availability; approved/completed requests also no longer imply ownership. Preserve independent Plex/Jellyfin/file evidence, count partial availability for TV only, and correct legacy Failed/Completed labels.
 
-Refs #44 and its SPEC-046 pilot handoff. SDD-Light M artifacts and actual verification: [docs/specs/library-provenance](https://github.com/BMWfan/mediarr-card/tree/fix/44-seerr-request-status/docs/specs/library-provenance).
+Refs #44 and its SPEC-046 pilot handoff. Artifacts and actual verification: [docs/specs/library-provenance](https://github.com/BMWfan/mediarr-card/tree/fix/44-seerr-request-status/docs/specs/library-provenance).
 
 Paired producer branch: [BMWfan/mediarr_sensor fix/44-seerr-status-contract](https://github.com/BMWfan/mediarr_sensor/tree/fix/44-seerr-status-contract), source a7b97f4. It adds request_status/media_status while retaining legacy status. Updated card handles older sensors conservatively; Seerr-only availability requires the additive producer contract. No new released minimum version claimed.
 

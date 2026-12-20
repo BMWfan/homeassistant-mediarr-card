@@ -1,6 +1,6 @@
 # Tasks
 
-- [x] Inspect PR #20, issues and pending SDD-Light governance.
+- [x] Inspect PR #20, issues and pending review requirements.
 - [x] Verify published prerelease, tag, build and HACS file resolution.
 - [x] Inspect backend dev.3 and document reduced playback compatibility.
 - [x] Add a synthetic dev.3 regression to the existing HA browser suite.

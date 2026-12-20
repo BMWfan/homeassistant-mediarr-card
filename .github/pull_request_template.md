@@ -1,7 +1,7 @@
 ## Issue and specification
 
 Closes #
-<!-- Link the issue/specification and selected size (S/M/L). -->
+<!-- Link the issue/specification. -->
 
 ## Change summary
 
