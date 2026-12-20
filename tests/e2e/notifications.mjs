@@ -40,12 +40,20 @@ try {
     assert.equal(page.url(),'http://localhost/media?keep=1#here');
     await page.evaluate(url=>navigate(url),path.replace('movie','tv').replace('12','24'));
     await overlay.locator('h1').filter({hasText:'Newer series'}).first().waitFor({timeout:3000});
+    // A detached dialog can still have a queued close event. Finish that
+    // interaction before testing a separate navigation to the same movie.
+    await overlay.locator('dialog').evaluate(dialog=>{
+      window.notificationDialogClosed=false;
+      dialog.addEventListener('close',()=>{window.notificationDialogClosed=true;},{once:true});
+    });
     await overlay.locator('.mediarr-overlay-close').click({timeout:3000});
+    await page.waitForFunction(()=>window.notificationDialogClosed,null,{timeout:3000});
     await page.evaluate(()=>refresh());
     assert.equal(await overlay.count(),0);
     await page.evaluate(url=>navigate(url),path.replace('12','999'));
     assert.equal(await overlay.count(),0);
     await page.evaluate(url=>navigate(url),path);
+    await overlay.locator('h1').filter({hasText:'Original movie'}).first().waitFor({timeout:3000});
     assert.equal(await overlay.count(),1);
     await page.close();
   }
