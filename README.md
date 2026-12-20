@@ -422,11 +422,24 @@ License
 
 ## Notification links and local branding
 
-For tagged builds starting with 0.6.0-dev.21 the release contains both
-`mediarr-card.js` and the canonical `brand/icon.png` (asset name `icon.png`).
-HACS 2.0.5 selects the release assets when content_in_root is false. The
-resource URL remains unchanged. Untagged source checkouts and older JS-only
-downloads do not supply the logo. The logo needs no external requests at runtime.
+Tagged builds starting with 0.6.0-dev.21 publish the standalone
+`mediarr-card.js` and canonical `brand/icon.png` (asset name `icon.png`).
+The 0.6.0-dev.23 candidate also packages both files at the root of
+`mediarr-card.zip`, using the [Marketplace dashboard ZIP format](https://contributors.home-assistant.io/marketplace/guides/dashboard/#ship-it-as-a-zip-file)
+supported by Home Assistant 2026.12 and later. The separate assets and
+`hacs.json` remain unchanged for HACS 2.0.5 and older installers.
+
+Use the logo URL matching your installer:
+
+- HACS: `/hacsfiles/mediarr-card/icon.png`
+- Home Assistant Marketplace: `/local/community/mediarr-card/icon.png`
+
+For a developer prerelease, enable prerelease versions in the repository's
+Marketplace/HACS settings before selecting the exact tagged candidate. A
+default-branch or JS-only installation may not include the image. Verify that
+the URL returns HTTP 200 with image content before configuring AlertTicker.
+These are the expected paths; Marketplace live acceptance of the ZIP candidate
+is pending. Neither path requires external requests at runtime.
 
 Example for one alert with a **fixed** movie ID and dashboard path. Replace the
 path and sensor with yours. Use one immutable target per notification.
@@ -468,9 +481,13 @@ actions in the producer. Cancellation of a confirmation keeps the banner open.
 
 Run the Node tests and, after npm ci in dev, run
 `node tests/e2e/notifications.mjs` with Playwright Chromium installed.
-In a disposable HA instance, test a fresh HACS candidate install and an upgrade
-from the previous tag. Verify the JS resource and PNG both load locally, the
-logo returns image/png and matches brand/icon.png, and the card still opens.
+Run `python3 -m unittest discover -s tests/release` to check the release
+policy and ZIP contents. In disposable instances, test fresh installation and
+upgrade from a previous JS-only tag and from 0.6.0-dev.21 in both HACS 2.0.5
+and Marketplace (HA 2026.12.3 or later). Enable prereleases and record the
+selected tag, release assets and actual installation route. Verify the JS
+resource and PNG both load locally, the logo URL returns HTTP 200 with
+`image/png` and exact `brand/icon.png` bytes, and the card still opens.
 Trigger two distinct movie/series alerts, click the older one first, check
 dismissal, reload, navigate from another dashboard and repeat in kiosk mode.
 Reinstall the previous tag to roll back. Candidate validation is pending.

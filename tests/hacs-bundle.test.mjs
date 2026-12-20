@@ -41,9 +41,12 @@ test('HACS loads the reproducible standalone bundle from the repository root', a
   }
 });
 
-test('both release kinds publish the bundle and canonical PNG without root filtering', async () => {
+test('both release kinds publish the standalone assets and Marketplace ZIP without root filtering', async () => {
   const workflow = await readFile(path.join(root,'.github/workflows/release-on-main.yml'),'utf8');
-  assert.match(workflow,/fail_on_unmatched_files: true\s+files: \|\s+mediarr-card\.js\s+brand\/icon\.png/);
+  assert.match(workflow,/fail_on_unmatched_files: true\s+files: \|\s+mediarr-card\.js\s+brand\/icon\.png\s+mediarr-card\.zip/);
+  assert.match(workflow,/python3 scripts\/build-marketplace-zip\.py --output mediarr-card\.zip/);
+  const python = process.platform === 'win32' ? 'python' : 'python3';
+  execFileSync(python, ['-m','unittest','discover','-s','tests/release','-p','test_marketplace_zip.py'], {cwd:root, stdio:'pipe'});
   const icon = await readFile(path.join(root,'brand/icon.png'));
   assert.equal(icon.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
   assert.equal(icon.readUInt32BE(16),icon.readUInt32BE(20));
