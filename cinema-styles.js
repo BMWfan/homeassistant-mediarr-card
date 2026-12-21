@@ -110,7 +110,7 @@ export const cinemaStyles = `
   .cinema-trailer-window header svg { width:22px; height:22px; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; fill:none; }
   .cinema-trailer-window header :is(a,.cinema-trailer-close):is(:hover,:focus-visible) { color:#081825; background:#6ce6ed; }
   .cinema-trailer-window::backdrop, .cinema-trailer-exit::backdrop {
-    background:rgba(211,231,247,.25);
+    background:rgba(211,231,247,.16);
     -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px);
   }
   @media(prefers-reduced-motion:no-preference) {

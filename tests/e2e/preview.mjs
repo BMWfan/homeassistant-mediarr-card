@@ -65,7 +65,7 @@ try {
     assert.ok(await video.locator('body').evaluate(()=>{try{void parent.document;return false;}catch{return true;}}));
     await modal.evaluate(el=>Promise.all(el.getAnimations().map(anim=>anim.finished)));
     assert.ok(await modal.evaluate(el=>el.matches(':modal') && getComputedStyle(el,'::backdrop').backdropFilter.includes('blur')));
-    assert.equal(await modal.evaluate(el=>getComputedStyle(el,'::backdrop').backgroundColor),'rgba(211, 231, 247, 0.25)');
+    assert.equal(await modal.evaluate(el=>getComputedStyle(el,'::backdrop').backgroundColor),'rgba(211, 231, 247, 0.16)');
     assert.equal(await modal.locator('strong').innerText(),'Die Odyssee');
     const rect=await modal.boundingBox();
     assert.ok(Math.abs(rect.x+rect.width/2-width/2)<2 && Math.abs(rect.y+rect.height/2-height/2)<2);
