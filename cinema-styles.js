@@ -70,6 +70,19 @@ export const cinemaStyles = `
   }
   @keyframes mediarr-glass-out { to { opacity:0; backdrop-filter:blur(0); } }
   .cinema-trailer-window iframe { display:block; width:100%; aspect-ratio:16/9; border:0; background:#060d14; }
+  .cinema-trailer-loading {
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    gap:12px; color:#e8fbff; pointer-events:auto; font:500 clamp(14px,1.3vw,18px)/1.4 system-ui;
+    background:radial-gradient(ellipse at 50% 80%,#164753d9,transparent 80%),linear-gradient(125deg,#0d2133,#060d17);
+  }
+  .cinema-trailer-loading::before {
+    content:''; width:20px; height:20px; border-radius:50%;
+    border:2px solid #6ce6ed40; border-top-color:#6ce6ed;
+  }
+  @media(prefers-reduced-motion:no-preference) {
+    .cinema-trailer-loading::before { animation:mediarr-loader .8s linear infinite; }
+    @keyframes mediarr-loader { to { transform:rotate(1turn); } }
+  }
   .cinema-trailer-window header {
     position:absolute; inset:0 0 auto; z-index:1; display:flex; align-items:center;
     padding:clamp(10px,2vw,32px); padding-bottom:clamp(26px,5vw,88px); gap:10px;

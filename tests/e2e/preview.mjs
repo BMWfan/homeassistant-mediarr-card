@@ -42,12 +42,14 @@ try {
     pauseVideo(){document.body.dataset.paused='yes'}
   }};
   window.onYouTubeIframeAPIReady();`;
-  let release,started;
+  let release,started,releaseNative;
+  const nativeResponse=new Promise(resolve=>{releaseNative=resolve;});
   const requested=new Promise(resolve=>{started=resolve;});
   const stalled=new Promise(resolve=>{release=resolve;});
   await page.route('**/*',async route=>{
     const url=new URL(route.request().url());
     if(url.href==='https://www.youtube.com/iframe_api')return route.fulfill({contentType:'text/javascript',body:fail?"parent.postMessage('mediarr-trailer:failed','*')":"const mode="+JSON.stringify(mode)+";"+sdk});
+    if(fail && url.hostname==='www.youtube-nocookie.com')await nativeResponse;
     if(url.hostname==='www.youtube-nocookie.com')return route.fulfill({contentType:'text/html',body:'Video fixture'});
     if(url.origin!=='https://preview.invalid')return route.abort();
     if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:'<main></main>'});
@@ -77,6 +79,7 @@ try {
     await player.locator('body[data-played=yes]').waitFor({timeout:2700});
     await player.locator('.startup').waitFor({state:'hidden',timeout:1500});
     assert.equal(await player.locator('body').getAttribute('data-calls'),'1');
+    await modal.getByRole('status').waitFor({state:'detached',timeout:1000});
     assert.equal(await modal.locator('iframe').getAttribute('sandbox'),'allow-scripts');
     await player.locator('.plyr__controls').waitFor({timeout:4500});
     assert.ok(await player.locator('body').evaluate(()=>{try{void parent.document;return false;}catch{return true;}}));
@@ -130,9 +133,10 @@ try {
   for(mode of ['blocked','paused']){
     await button.click();
     const player=modal.frameLocator('iframe');
-    if(mode==='blocked')await player.getByRole('status').waitFor({timeout:1200});
+    if(mode==='blocked')await modal.getByRole('status').waitFor({timeout:1200});
     const play=player.getByRole('button',{name:'Trailer starten',exact:true});
     await play.waitFor({timeout:3000});
+    await modal.getByRole('status').waitFor({state:'detached',timeout:1200});
     assert.equal(await player.locator('body').getAttribute('data-calls'),mode==='paused'?null:'1');
     assert.equal(await player.locator('body').getAttribute('data-played'),null);
     if(mode==='blocked')await play.tap();
@@ -157,6 +161,20 @@ try {
   await button.click();
   await modal.waitFor({timeout:2000});
   await modal.locator('iframe:not([sandbox])').waitFor({timeout:3000});
+  const loading=modal.getByRole('status');
+  assert.equal(await loading.count(),1,'dialog must retain feedback while the native frame is pending');
+  assert.ok(await loading.isVisible());
+  assert.ok(await loading.evaluate(el=>{
+    const rect=el.getBoundingClientRect();
+    return el.getRootNode().elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)===el;
+  }),'feedback must be in front of the pending frame');
+  await modal.locator('button').click();
+  assert.equal(await loading.count(),0);
+  await button.click();
+  await modal.locator('iframe:not([sandbox])').waitFor({timeout:3000});
+  assert.ok(await loading.isVisible());
+  releaseNative();
+  await loading.waitFor({state:'detached',timeout:3000});
   assert.match(await modal.locator('iframe').getAttribute('src'),/^https:\/\/www\.youtube-nocookie\.com\/embed\/abcdefghijk/);
   await modal.locator('button').click();
   assert.equal(await modal.count(),0,'reduced motion closes immediately');

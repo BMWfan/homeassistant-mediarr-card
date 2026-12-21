@@ -37,17 +37,14 @@ html,body,#player,.plyr{margin:0;width:100%;height:100%;overflow:hidden;backgrou
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .startup{
   position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:5;
-  color:#e4fbff;background:#0d2435ef;border:1px solid #6ce6ed6b;border-radius:32px;
-  padding:12px 20px;font:600 15px/1.3 system-ui;white-space:nowrap;pointer-events:none
+  white-space:nowrap;pointer-events:none;font:600 15px/1.3 system-ui
 }
 .startup button{background:#6ce6ed;color:#07151e;border:0;border-radius:32px;
   padding:13px 22px;cursor:pointer;pointer-events:auto;font:inherit;box-shadow:0 4px 24px #6ce6ed40}
 .startup button:focus-visible{outline:2px solid white;outline-offset:3px}
-.startup:has(button:not([hidden])){background:none;border:0;padding:0}
 .startup:not([hidden]) ~ .plyr .plyr__control--overlaid{display:none}
 </style></head><body>
 <div class="startup">
-  <span role="status">${lang==='de'?'Trailer wird geladen …':'Loading trailer…'}</span>
   <button type="button" hidden><span aria-hidden="true">▶　</span>${lang==='de'?'Trailer starten':'Play trailer'}</button>
 </div>
 <div hidden>${plyrIcons}</div><div id="player" data-plyr-provider="youtube" data-plyr-embed-id="${id}"></div>
@@ -76,11 +73,12 @@ let promptTimer;
 function started(){
   clearTimeout(promptTimer);
   startup.hidden=true;
+  report('presented');
 }
 function offerPlay(){
   if(startup.hidden)return;
-  startup.querySelector('[role=status]').hidden=true;
   start.hidden=false;
+  report('presented');
 }
 player.on('playing',started);
 player.on('ready',()=>{
@@ -108,19 +106,36 @@ export function mountTrailerPlayer(frame,id,language,close) {
   if(!/^[A-Za-z0-9_-]{11}$/.test(id))throw new Error('Invalid video');
   const nativeFrame=frame.cloneNode(false);
   const dialog=frame.closest('dialog');
-  const dispose=()=>{
+  // The dialog survives SDK startup and frame replacement. Never look
+  // inside the external frame or classify the page returned by YouTube.
+  const loading=document.createElement('div');
+  loading.className='cinema-trailer-loading';
+  loading.setAttribute('role','status');
+  loading.textContent=language==='de'?'Trailer wird geladen …':'Loading trailer…';
+  dialog.append(loading);
+  const presented=()=>loading.remove();
+  const detach=()=>{
     dialog.classList.remove('trailer-idle');
     clearTimeout(timer);
     window.removeEventListener('message',onMessage);
   };
+  const dispose=()=>{
+    detach();
+    nativeFrame.removeEventListener('load',presented);
+    presented();
+  };
   const fallback=()=>{
-    dispose();
-    if(frame.isConnected)frame.replaceWith(nativeFrame);
+    detach();
+    if(!frame.isConnected)return;
+    if(!loading.isConnected)dialog.append(loading);
+    nativeFrame.addEventListener('load',presented,{once:true});
+    frame.replaceWith(nativeFrame);
   };
   const onMessage=event=>{
     if(event.source!==frame.contentWindow || event.origin!=='null' || !frame.isConnected)return;
     if(event.data==='mediarr-trailer:idle')dialog.classList.add('trailer-idle');
     if(event.data==='mediarr-trailer:active')dialog.classList.remove('trailer-idle');
+    if(event.data==='mediarr-trailer:presented')presented();
     if(event.data==='mediarr-trailer:ready')clearTimeout(timer);
     if(event.data==='mediarr-trailer:failed')fallback();
     if(event.data==='mediarr-trailer:close')close();
