@@ -1878,7 +1878,7 @@ const cinemaStyles = `
     margin:0; text-wrap:balance; overflow-wrap:anywhere; text-shadow:0 3px 24px #000;
     display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
   }
-  .cinema-hero-meta { color:#bfcbd5; font-size:.85rem; line-height:1.6; min-height:1lh; margin:10px 0 12px; }
+  .cinema-hero-meta { color:#bfcbd5; font-size:.85rem; line-height:1.6; block-size:1lh; margin:10px 0 12px; }
   .cinema-hero-meta, .cinema-hero .cinema-availability {
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
   }
@@ -1886,7 +1886,7 @@ const cinemaStyles = `
   .cinema-availability { display:inline-block; padding:5px 9px; border:1px solid #597283; border-radius:7px; color:#bfd5e5; font-size:.75rem; line-height:1.4; }
   .cinema-availability-ready { border-color:#3e8159; color:#a5e9b8; background:#14371e80; }
   .cinema-availability-waiting { border-color:#877443; color:#eed89b; background:#30281380; }
-  .cinema-hero-synopsis { min-height:3lh; overflow-wrap:anywhere; margin:14px 0 18px; font-size:.95rem; line-height:1.6; color:#e0e5eb; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+  .cinema-hero-synopsis { block-size:3lh; overflow-wrap:anywhere; margin:14px 0 18px; font-size:.95rem; line-height:1.6; color:#e0e5eb; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
   .cinema-hero-actions { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
   .mediarr-cinema button { font-family:inherit; cursor:pointer; }
   .cinema-hero-actions button, .cinema-account button, .cinema-account a, .cinema-reload { padding:9px 18px; color:#f0f4f8; border:1px solid #798a99; border-radius:7px; background:#111920a0; font-size:.85rem; }
@@ -2094,7 +2094,7 @@ const cinemaStyles = `
     .cinema-hero-backdrop { background-position:65% top; }
     .cinema-hero-backdrop::after { background:linear-gradient(0deg,#090d12 0%,#090d12eb 30%,#090d1260 70%,#090d1220); }
     .cinema-hero-meta { font-size:.75rem; }
-    .cinema-hero-synopsis { min-height:2lh; font-size:.85rem; -webkit-line-clamp:2; }
+    .cinema-hero-synopsis { block-size:2lh; font-size:.85rem; -webkit-line-clamp:2; }
     .cinema-home > section:not(.cinema-hero),.cinema-discovery { margin:20px 14px 28px; }
     .cinema-filters { gap:7px; }
     .mediarr-cinema select { font-size:.72rem; max-width:180px; padding:6px 7px; }

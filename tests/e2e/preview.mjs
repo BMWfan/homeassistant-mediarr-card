@@ -336,7 +336,7 @@ try {
         return b.right<=innerWidth && b.bottom<=railTop && button.scrollWidth<=button.clientWidth+1;
       })};
   });
-  for(const width of [1440,1024,720,390,320]){
+  for(const width of [1920,1440,1024,720,390,360,320]){
     await page.setViewportSize({width,height:950});
     const positions=[];
     for(const i of [0,1,2]){
@@ -352,8 +352,8 @@ try {
     }
     for(const pos of positions){
       assert.ok(pos.fit,'all controls reachable at '+width);
-      assert.ok(Math.abs(pos.railTop-positions[0].railTop)<1,'stable rail at '+width);
-      assert.ok(Math.abs(pos.actionsTop-positions[0].actionsTop)<1,'stable controls at '+width);
+      assert.equal(pos.railTop,positions[0].railTop,'stable rail at '+width);
+      assert.equal(pos.actionsTop,positions[0].actionsTop,'stable controls at '+width);
     }
   }
   assert.deepEqual(errors,[]);
