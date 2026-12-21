@@ -101,8 +101,15 @@ export const cinemaStyles = `
   }
   .cinema-trailer-window header svg { width:22px; height:22px; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; fill:none; }
   .cinema-trailer-window header :is(a,.cinema-trailer-close):is(:hover,:focus-visible) { color:#081825; background:#6ce6ed; }
-  .cinema-trailer-window.trailer-idle header:not(:focus-within):not(:hover) { opacity:0; transform:translateY(-6px); }
-  .cinema-trailer-window.trailer-idle header:not(:focus-within):not(:hover) > * { pointer-events:none; }
+  /* The provider handles playback controls. Keep the dialog actions
+     discoverable even when pointer events remain inside the video. */
+  .cinema-trailer-window.trailer-loaded header:not(:focus-within):not(:hover) {
+    opacity:.62; transition-delay:2.5s;
+  }
+  .cinema-trailer-window header strong { transition:opacity .25s ease; }
+  .cinema-trailer-window.trailer-loaded header:not(:focus-within):not(:hover) strong {
+    opacity:0; transition-delay:2.5s;
+  }
   .cinema-trailer-window::backdrop {
     background:rgba(82,108,136,.52);
     -webkit-backdrop-filter:blur(24px) saturate(.55); backdrop-filter:blur(24px) saturate(.55);
@@ -111,7 +118,7 @@ export const cinemaStyles = `
     .cinema-trailer-window[open] { animation:mediarr-trailer-in .24s cubic-bezier(.2,.8,.2,1); }
     @keyframes mediarr-trailer-in { from { opacity:0; transform:scale(.94); } }
   }
-  @media(prefers-reduced-motion:reduce) { .cinema-trailer-window header { transition:none; } }
+  @media(prefers-reduced-motion:reduce) { .cinema-trailer-window header, .cinema-trailer-window header strong { transition:none; } }
   .library-episode-status { color:#6ce6ed; line-height:1.6; }
   .cinema-unseen:has(input:disabled) { opacity:.45; cursor:default; }
   .cinema-rail { display:grid; grid-auto-flow:column; grid-auto-columns:calc((100% - 5 * 14px) / 6); gap:14px; overflow-x:auto; padding:3px 3px 12px; scroll-snap-type:x proximity; scrollbar-width:thin; scrollbar-color:#344957 transparent; align-items:start; }

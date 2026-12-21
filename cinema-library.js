@@ -1,4 +1,4 @@
-import { mountTrailerPlayer } from './trailer-player.js';
+import { showTrailerLoading } from './trailer-player.js';
 import {MediaLibraryView, mediaEntriesForCard, mediaText, mediaNames, mediaImage, mediaBackdropImages, preloadMediaBackdrops, retainMediaBackdrops, prioritizeMediaBanner, prepareMediaPreview, setMediaBackdrop, mediaDownload, escapeMediaHtml, downloadBadge, hasUnwatchedMedia, seriesEpisodeLabel, metadataNamespace, mediaAddedTimestamp, inMediaLibrary} from './media-library.js';
 
 const esc=escapeMediaHtml;
@@ -428,7 +428,7 @@ export class CinemaLibraryView extends MediaLibraryView {
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
       </button>
     </header><iframe title="${esc(this.label('Trailer zu ','Trailer for ')+entry.title)}" src="https://www.youtube-nocookie.com/embed/${match[1]}?autoplay=1&playsinline=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
-    this.disposeTrailer=mountTrailerPlayer(window.querySelector('iframe'),match[1],this.label('de','en'),()=>this.closeTrailer());
+    this.disposeTrailer=showTrailerLoading(window.querySelector('iframe'),this.label('de','en'));
     window.querySelector('button').onclick=()=>this.closeTrailer();
     window.oncancel=event=>{event.preventDefault();this.closeTrailer();};
     window.onclick=event=>{
