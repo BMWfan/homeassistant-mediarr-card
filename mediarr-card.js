@@ -1260,8 +1260,8 @@ class CinemaLibraryView extends MediaLibraryView {
     // Sensors and discovery may have different artwork for the same title.
     // Give the first library page priority without waiting out a slow backend.
     const state=this.card._fullLibraryState;
-    if(!state.groups && !state.loaded && !state.error && !this.detailKey){
-      this.waitingForArtwork=true;
+    this.waitingForArtwork=!state.loaded && !state.error;
+    if(this.waitingForArtwork && !state.groups && !this.detailKey){
       this.initialArtworkTimer=setTimeout(()=>{
         this.initialArtworkTimer=null;
         if(this.alive && this.card.isConnected)this.render();
@@ -1390,7 +1390,12 @@ class CinemaLibraryView extends MediaLibraryView {
   }
 
   provisionalArtwork(entry) {
-    return this.waitingForArtwork && entry?.refs.some(ref=>['plex','radarr','sonarr'].includes(ref.provider));
+    if(!this.waitingForArtwork || !entry)return false;
+    // Page one may cover only a fraction of the titles shown by the sensors.
+    const sources=entry.refs.filter(ref=>['plex','radarr','sonarr'].includes(ref.provider));
+    return sources.length>0 && !sources.some(ref=>
+      ['plex_full_entity','radarr_full_entity','sonarr_full_entity'].includes(ref.entityKey) &&
+      mediaImage(ref.item.poster)===entry.poster);
   }
 
   poster(entry) {
@@ -1413,9 +1418,9 @@ class CinemaLibraryView extends MediaLibraryView {
     const activeKey=activeButton?.dataset.selectKey;
     const state=this.card._fullLibraryState;
     // After 600 ms the controls become usable, but keep provisional sensor
-    // art out of the home rails until the library responds or fails.
-    if(this.waitingForArtwork && (state.groups || state.loaded || state.error))this.waitingForArtwork=false;
-    if(this.initialArtworkTimer && (!this.waitingForArtwork || this.detailKey || this.input.value.trim())){
+    // art out of the home rails until confirmed, finished or interrupted.
+    if(this.waitingForArtwork && (state.loaded || state.error))this.waitingForArtwork=false;
+    if(this.initialArtworkTimer && (state.groups || !this.waitingForArtwork || this.detailKey || this.input.value.trim())){
       clearTimeout(this.initialArtworkTimer);
       this.initialArtworkTimer=null;
     }
@@ -5058,7 +5063,7 @@ function deriveVisibleSections(config) {
 }
 
 
-const MEDIARR_BUILD = '0.6.0-dev.33';
+const MEDIARR_BUILD = '0.6.0-dev.34';
 console.log(`[mediarr-card] build ${MEDIARR_BUILD} loaded`);
 
 class MediarrCard extends HTMLElement {

@@ -254,7 +254,7 @@ try {
   // The same title can have different artwork in the sensor and full library.
   const firstPaint=await page.evaluate(async()=>{
     const {CinemaLibraryView}=await import('/cinema-library.js');
-    const start=(warm=false)=>{
+    const start=(warm=false,paged=false)=>{
       const card=document.createElement('section');
       document.body.append(card);
       card.innerHTML='<div class="card-content"><div></div></div>';
@@ -265,16 +265,18 @@ try {
       let respond;
       const library=new Promise(resolve=>{respond=resolve;});
       card._hass={language:'de',states:{'sensor.plex':{state:'1',attributes:{data:[item]}}},
-        callWS:async req=>req.type==='mediarr/library'?library:{}};
+        callWS:async req=>req.type!=='mediarr/library'?{}:
+          paged&&req.page===1?{total_pages:2,groups:{plex:[{...item,title:'First',tmdb_id:43,poster:'/first.svg'}]}}:library};
       const groups={plex:[{...item,poster:'/library-de.svg'}]};
       if(warm)card._fullLibraryState={groups,loaded:true};
       const view=new CinemaLibraryView(card);
-      const cover=()=>card.querySelector('.cinema-poster img')?.getAttribute('src');
+      const poster=title=>card.querySelector('.cinema-poster[aria-label="'+title+'"] img')?.getAttribute('src');
+      const cover=()=>poster('Orbit');
       view.mount();
       return {
-        cover,card,view,
+        cover,card,view,poster,
         finish:async(fail=false)=>{
-          respond(fail?{}:{total_pages:1,complete:true,groups});
+          respond(fail?{}:{total_pages:paged?2:1,complete:true,groups});
           await card._fullLibraryState.activeLoad;
           const src=cover();
           view.destroy();card.remove();
@@ -282,6 +284,13 @@ try {
         }
       };
     };
+    const secondPage=async fail=>{
+      const pending=start(false,true);
+      await new Promise(resolve=>setTimeout(resolve,30));
+      const first=pending.poster('First'), interim=pending.cover();
+      return [first,interim,await pending.finish(fail)];
+    };
+    const delayed=await secondPage(false), interrupted=await secondPage(true);
     const cold=start();
     const before=cold.cover();
     await new Promise(resolve=>setTimeout(resolve,200));
@@ -301,9 +310,10 @@ try {
     searching.view.render();
     const searchable=!!searching.card.querySelector('.cinema-search-result');
     await searching.finish();
-    return {before,during,after,cached,failed,slowTitle,fallback,recovered,searchable};
+    return {delayed,interrupted,before,during,after,cached,failed,slowTitle,fallback,recovered,searchable};
   });
-  assert.deepEqual(firstPaint,{before:undefined,during:undefined,after:'/library-de.svg',
+  assert.deepEqual(firstPaint,{delayed:['/first.svg',undefined,'/library-de.svg'],
+    interrupted:['/first.svg',undefined,'/sensor-en.svg'],before:undefined,during:undefined,after:'/library-de.svg',
     cached:'/library-de.svg',failed:'/sensor-en.svg',slowTitle:'Orbit',fallback:undefined,
     recovered:'/library-de.svg',searchable:true});
   // Drive the real hero and poster handlers with different text and action counts.
