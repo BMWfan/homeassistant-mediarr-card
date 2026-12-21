@@ -413,11 +413,21 @@ export class CinemaLibraryView extends MediaLibraryView {
   showTrailer(entry,url,opener) {
     const match=/^https:\/\/www\.youtube\.com\/watch\?v=([A-Za-z0-9_-]{11})$/.exec(url);
     if(!match)return;
-    this.closeTrailer();this.trailerOpener=opener;
+    this.closeTrailer(true);this.trailerOpener=opener;
     const window=this.trailerWindow=document.createElement('dialog');
+    window.autofocus=true;
     window.className='cinema-trailer-window';window.setAttribute('role','dialog');
     window.setAttribute('aria-label',this.label('Trailer','Trailer')+' · '+entry.title);
-    window.innerHTML=`<header><strong>${esc(entry.title)}</strong><button class="cinema-trailer-close" type="button" aria-label="${esc(this.label('Trailer schließen','Close trailer'))}">✕</button></header><iframe title="${esc(this.label('Trailer zu ','Trailer for ')+entry.title)}" src="https://www.youtube-nocookie.com/embed/${match[1]}?autoplay=1&playsinline=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(this.label('Auf YouTube öffnen ↗','Open on YouTube ↗'))}</a>`;
+    const external=this.label('Auf YouTube öffnen','Open on YouTube');
+    window.innerHTML=`<header>
+      <strong>${esc(entry.title)}</strong>
+      <a href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(external)}" title="${esc(external)}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 18 6M7 6h11v11"/></svg>
+      </a>
+      <button class="cinema-trailer-close" type="button" aria-label="${esc(this.label('Trailer schließen','Close trailer'))}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+      </button>
+    </header><iframe title="${esc(this.label('Trailer zu ','Trailer for ')+entry.title)}" src="https://www.youtube-nocookie.com/embed/${match[1]}?autoplay=1&playsinline=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
     this.disposeTrailer=mountTrailerPlayer(window.querySelector('iframe'),match[1],this.label('de','en'),()=>this.closeTrailer());
     window.querySelector('button').onclick=()=>this.closeTrailer();
     window.oncancel=event=>{event.preventDefault();this.closeTrailer();};
@@ -432,8 +442,18 @@ export class CinemaLibraryView extends MediaLibraryView {
     window.showModal();
   }
 
-  closeTrailer() {
-    if(!this.trailerWindow)return;
+  closeTrailer(immediate=false) {
+    const dialog=this.trailerWindow;
+    if(!dialog)return;
+    if(!immediate && dialog.open && dialog.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      if(dialog.dataset.closing)return;
+      dialog.dataset.closing='true';
+      const zoom=dialog.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.96)'}],
+        {duration:160,easing:'ease-in',fill:'forwards'});
+      const finish=()=>{if(this.trailerWindow===dialog)this.closeTrailer(true);};
+      zoom.finished.then(finish,finish);
+      return;
+    }
     this.disposeTrailer?.();this.disposeTrailer=null;
     this.trailerWindow.querySelector('iframe')?.remove();
     this.trailerWindow.close();
@@ -508,5 +528,5 @@ export class CinemaLibraryView extends MediaLibraryView {
       img.addEventListener('error',()=>{img._artFailed=true;img.hidden=true;scheduleRetry();});
     });
   }
-  destroy() {clearInterval(this.playbackTimer);this.closeTrailer();this.alive=false;for(const timer of this.artworkTimers||[])clearTimeout(timer);this.artworkTimers?.clear();++this.discoveryVersion;++this.collectionVersion;if(this.playerDialog){this.playerDialog.close();this.playerDialog.remove();this.playerDialog=null;}super.destroy();this.card.classList.remove('mediarr-cinema');}
+  destroy() {clearInterval(this.playbackTimer);this.closeTrailer(true);this.alive=false;for(const timer of this.artworkTimers||[])clearTimeout(timer);this.artworkTimers?.clear();++this.discoveryVersion;++this.collectionVersion;if(this.playerDialog){this.playerDialog.close();this.playerDialog.remove();this.playerDialog=null;}super.destroy();this.card.classList.remove('mediarr-cinema');}
 }

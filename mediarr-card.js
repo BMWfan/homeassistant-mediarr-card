@@ -44,9 +44,28 @@ html,body,#player,.plyr{margin:0;width:100%;height:100%;overflow:hidden;backgrou
  --plyr-video-controls-background:linear-gradient(transparent,rgba(5,14,24,.94));
  --plyr-control-icon-size:18px;--plyr-control-spacing:11px}
 .plyr__control--overlaid{background:#6ce6ed;color:#07151e;box-shadow:0 6px 32px #05131e66}
-.plyr__controls{font-variant-numeric:tabular-nums}
+.plyr--video .plyr__controls{
+  --inset:clamp(8px,2.4vw,36px);
+  left:var(--inset);bottom:var(--inset);width:calc(100% - 2 * var(--inset));
+  padding:clamp(6px,1vw,12px) clamp(10px,1.3vw,20px);
+  background:linear-gradient(115deg,#203447bd,#091625cc);
+  border:1px solid #e1fbff38;border-radius:clamp(18px,2.4vw,32px);
+  -webkit-backdrop-filter:blur(22px) saturate(1.35);backdrop-filter:blur(22px) saturate(1.35);
+  box-shadow:inset 0 1px #ffffff12,0 6px 26px #0005;
+  font-variant-numeric:tabular-nums
+}
+.plyr--video .plyr__progress input{color:#6ce6ed;filter:drop-shadow(0 0 5px #6ce6ed85)}
+.plyr--video .plyr__progress{--plyr-range-thumb-background:#cbfcff}
+.plyr--video.plyr--hide-controls .plyr__controls{opacity:0;pointer-events:none}
+.plyr--video .plyr__time{font-size:clamp(12px,1.4vw,15px)}
+@media(max-width:500px){
+  .plyr--video .plyr__controls{padding:5px 7px}
+  .plyr__controls .plyr__control{min-height:36px;min-width:36px}
+  .plyr__controls .plyr__volume{min-width:36px;width:36px;flex:none}
+}
+@media(max-width:320px){.plyr__controls .plyr__time{display:none}}
 .plyr button:focus-visible{outline:2px solid #fff;outline-offset:2px}
-@media(max-width:500px){.plyr{--plyr-control-spacing:7px;--plyr-control-icon-size:16px}.plyr__volume input{display:none}}
+@media(max-width:500px){.plyr{--plyr-control-spacing:7px;--plyr-control-icon-size:16px}.plyr--full-ui .plyr__volume input[type=range]{display:none}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body>
 <div hidden>${plyrIcons}</div><div id="player" data-plyr-provider="youtube" data-plyr-embed-id="${id}"></div>
@@ -69,6 +88,9 @@ const player=new Plyr('#player',{
 });
 player.on('ready',()=>report('ready'));
 player.on('error',()=>report('failed'));
+// Let Plyr decide when it is safe to hide controls (seeking, touch, pause).
+player.on('controlshidden',()=>report('idle'));
+player.on('controlsshown',()=>report('active'));
 document.addEventListener('keydown',event=>{
   if(event.key==='Escape'&&!document.fullscreenElement&&!player.fullscreen.active)report('close');
 });
@@ -78,7 +100,9 @@ document.addEventListener('keydown',event=>{
 function mountTrailerPlayer(frame,id,language,close) {
   if(!/^[A-Za-z0-9_-]{11}$/.test(id))throw new Error('Invalid video');
   const nativeFrame=frame.cloneNode(false);
+  const dialog=frame.closest('dialog');
   const dispose=()=>{
+    dialog.classList.remove('trailer-idle');
     clearTimeout(timer);
     window.removeEventListener('message',onMessage);
   };
@@ -88,6 +112,8 @@ function mountTrailerPlayer(frame,id,language,close) {
   };
   const onMessage=event=>{
     if(event.source!==frame.contentWindow || event.origin!=='null' || !frame.isConnected)return;
+    if(event.data==='mediarr-trailer:idle')dialog.classList.add('trailer-idle');
+    if(event.data==='mediarr-trailer:active')dialog.classList.remove('trailer-idle');
     if(event.data==='mediarr-trailer:ready')clearTimeout(timer);
     if(event.data==='mediarr-trailer:failed')fallback();
     if(event.data==='mediarr-trailer:close')close();
@@ -1659,11 +1685,21 @@ class CinemaLibraryView extends MediaLibraryView {
   showTrailer(entry,url,opener) {
     const match=/^https:\/\/www\.youtube\.com\/watch\?v=([A-Za-z0-9_-]{11})$/.exec(url);
     if(!match)return;
-    this.closeTrailer();this.trailerOpener=opener;
+    this.closeTrailer(true);this.trailerOpener=opener;
     const window=this.trailerWindow=document.createElement('dialog');
+    window.autofocus=true;
     window.className='cinema-trailer-window';window.setAttribute('role','dialog');
     window.setAttribute('aria-label',this.label('Trailer','Trailer')+' · '+entry.title);
-    window.innerHTML=`<header><strong>${esc(entry.title)}</strong><button class="cinema-trailer-close" type="button" aria-label="${esc(this.label('Trailer schließen','Close trailer'))}">✕</button></header><iframe title="${esc(this.label('Trailer zu ','Trailer for ')+entry.title)}" src="https://www.youtube-nocookie.com/embed/${match[1]}?autoplay=1&playsinline=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(this.label('Auf YouTube öffnen ↗','Open on YouTube ↗'))}</a>`;
+    const external=this.label('Auf YouTube öffnen','Open on YouTube');
+    window.innerHTML=`<header>
+      <strong>${esc(entry.title)}</strong>
+      <a href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(external)}" title="${esc(external)}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 18 6M7 6h11v11"/></svg>
+      </a>
+      <button class="cinema-trailer-close" type="button" aria-label="${esc(this.label('Trailer schließen','Close trailer'))}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+      </button>
+    </header><iframe title="${esc(this.label('Trailer zu ','Trailer for ')+entry.title)}" src="https://www.youtube-nocookie.com/embed/${match[1]}?autoplay=1&playsinline=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
     this.disposeTrailer=mountTrailerPlayer(window.querySelector('iframe'),match[1],this.label('de','en'),()=>this.closeTrailer());
     window.querySelector('button').onclick=()=>this.closeTrailer();
     window.oncancel=event=>{event.preventDefault();this.closeTrailer();};
@@ -1678,8 +1714,18 @@ class CinemaLibraryView extends MediaLibraryView {
     window.showModal();
   }
 
-  closeTrailer() {
-    if(!this.trailerWindow)return;
+  closeTrailer(immediate=false) {
+    const dialog=this.trailerWindow;
+    if(!dialog)return;
+    if(!immediate && dialog.open && dialog.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      if(dialog.dataset.closing)return;
+      dialog.dataset.closing='true';
+      const zoom=dialog.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.96)'}],
+        {duration:160,easing:'ease-in',fill:'forwards'});
+      const finish=()=>{if(this.trailerWindow===dialog)this.closeTrailer(true);};
+      zoom.finished.then(finish,finish);
+      return;
+    }
     this.disposeTrailer?.();this.disposeTrailer=null;
     this.trailerWindow.querySelector('iframe')?.remove();
     this.trailerWindow.close();
@@ -1754,7 +1800,7 @@ class CinemaLibraryView extends MediaLibraryView {
       img.addEventListener('error',()=>{img._artFailed=true;img.hidden=true;scheduleRetry();});
     });
   }
-  destroy() {clearInterval(this.playbackTimer);this.closeTrailer();this.alive=false;for(const timer of this.artworkTimers||[])clearTimeout(timer);this.artworkTimers?.clear();++this.discoveryVersion;++this.collectionVersion;if(this.playerDialog){this.playerDialog.close();this.playerDialog.remove();this.playerDialog=null;}super.destroy();this.card.classList.remove('mediarr-cinema');}
+  destroy() {clearInterval(this.playbackTimer);this.closeTrailer(true);this.alive=false;for(const timer of this.artworkTimers||[])clearTimeout(timer);this.artworkTimers?.clear();++this.discoveryVersion;++this.collectionVersion;if(this.playerDialog){this.playerDialog.close();this.playerDialog.remove();this.playerDialog=null;}super.destroy();this.card.classList.remove('mediarr-cinema');}
 }
 
 // ---- cinema-styles.js ----
@@ -1817,34 +1863,41 @@ const cinemaStyles = `
   .library-trailer { display:inline-block; color:#6ce6ed; border:1px solid #34586b; border-radius:7px; padding:8px 12px; margin:8px 0; text-decoration:none; }
   .library-actions { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
   .cinema-trailer-window {
-    position:fixed; inset:0; margin:auto; padding:0; box-sizing:border-box;
-    width:min(920px,calc(100vw - 32px)); max-height:calc(100vh - 24px);
-    background:#09121c; color:#f1f7fb; border:1px solid #a7dbef38;
-    border-radius:18px; box-shadow:0 24px 96px #02101e99; overflow:auto;
+    position:fixed; inset:0; margin:auto; padding:0; border:0; box-sizing:border-box;
+    width:min(85vw,156vh); width:min(85vw,156dvh); max-width:none; max-height:none;
+    aspect-ratio:16/9; overflow:hidden; background:#060d14; color:#f4fbff;
+    border-radius:clamp(12px,1.4vw,24px); box-shadow:0 32px 110px #020913a8;
   }
-  .cinema-trailer-window header { display:flex; align-items:center; gap:12px; padding:10px 14px 10px 20px; background:linear-gradient(115deg,#14303d,#0c1722 65%); }
-  .cinema-trailer-window header::before { content:''; width:3px; height:18px; background:#6ce6ed; border-radius:3px; }
-  .cinema-trailer-window strong { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:1rem; }
-  .cinema-trailer-window .cinema-trailer-close { display:grid; place-items:center; width:40px; height:40px; background:#ffffff0d; color:#eff8fc; border:1px solid #ffffff24; border-radius:50%; cursor:pointer; padding:0; }
-  .cinema-trailer-window .cinema-trailer-close:is(:hover,:focus-visible) { color:#081825; background:#6ce6ed; }
-  .cinema-trailer-window iframe { display:block; width:100%; aspect-ratio:16/9; border:0; background:#000; }
-  .cinema-trailer-window > a { display:block; width:fit-content; margin-left:auto; padding:12px 18px; font-size:.8rem; color:#8ee6f0; text-decoration:none; }
-  .cinema-trailer-window > a:hover { text-decoration:underline; }
+  .cinema-trailer-window iframe { display:block; width:100%; aspect-ratio:16/9; border:0; background:#060d14; }
+  .cinema-trailer-window header {
+    position:absolute; inset:0 0 auto; z-index:1; display:flex; align-items:center;
+    padding:clamp(10px,2vw,32px); padding-bottom:clamp(26px,5vw,88px); gap:10px;
+    background:linear-gradient(#030c18b3,transparent); pointer-events:none;
+    transition:opacity .25s ease, transform .25s ease;
+  }
+  .cinema-trailer-window header strong {
+    flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+    font:600 clamp(15px,1.7vw,28px)/1.2 system-ui; letter-spacing:-.025em; text-shadow:0 2px 8px #000a;
+  }
+  .cinema-trailer-window header :is(a,.cinema-trailer-close) {
+    pointer-events:auto; display:grid; place-items:center; box-sizing:border-box;
+    width:44px; height:44px; padding:0; flex:none; border-radius:50%; cursor:pointer;
+    background:#0b1a2e8c; color:#fff; border:1px solid #e5faff35;
+    -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px);
+  }
+  .cinema-trailer-window header svg { width:22px; height:22px; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; fill:none; }
+  .cinema-trailer-window header :is(a,.cinema-trailer-close):is(:hover,:focus-visible) { color:#081825; background:#6ce6ed; }
+  .cinema-trailer-window.trailer-idle header:not(:focus-within):not(:hover) { opacity:0; transform:translateY(-6px); }
+  .cinema-trailer-window.trailer-idle header:not(:focus-within):not(:hover) > * { pointer-events:none; }
   .cinema-trailer-window::backdrop {
-    background:rgba(134,157,179,.44);
-    -webkit-backdrop-filter:blur(16px) saturate(.58);
-    backdrop-filter:blur(16px) saturate(.58);
+    background:rgba(82,108,136,.52);
+    -webkit-backdrop-filter:blur(24px) saturate(.55); backdrop-filter:blur(24px) saturate(.55);
   }
   @media(prefers-reduced-motion:no-preference) {
-    .cinema-trailer-window[open] { animation:mediarr-trailer-in .2s ease-out; }
-    @keyframes mediarr-trailer-in { from { opacity:0; transform:translateY(8px) scale(.98); } }
+    .cinema-trailer-window[open] { animation:mediarr-trailer-in .24s cubic-bezier(.2,.8,.2,1); }
+    @keyframes mediarr-trailer-in { from { opacity:0; transform:scale(.94); } }
   }
-  @supports (height:100dvh) {
-    .cinema-trailer-window {
-      width:min(920px,calc(100vw - 32px),max(280px,calc((100dvh - 132px) * 16 / 9)));
-      max-height:calc(100dvh - 24px);
-    }
-  }
+  @media(prefers-reduced-motion:reduce) { .cinema-trailer-window header { transition:none; } }
   .library-episode-status { color:#6ce6ed; line-height:1.6; }
   .cinema-unseen:has(input:disabled) { opacity:.45; cursor:default; }
   .cinema-rail { display:grid; grid-auto-flow:column; grid-auto-columns:calc((100% - 5 * 14px) / 6); gap:14px; overflow-x:auto; padding:3px 3px 12px; scroll-snap-type:x proximity; scrollbar-width:thin; scrollbar-color:#344957 transparent; align-items:start; }
@@ -4924,7 +4977,7 @@ function deriveVisibleSections(config) {
 }
 
 
-const MEDIARR_BUILD = '0.6.0-dev.24';
+const MEDIARR_BUILD = '0.6.0-dev.25';
 console.log(`[mediarr-card] build ${MEDIARR_BUILD} loaded`);
 
 class MediarrCard extends HTMLElement {

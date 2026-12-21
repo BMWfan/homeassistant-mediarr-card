@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox','--disable-dev-shm-usage']});
 try {
-  const page=await browser.newPage();
+  const page=await browser.newPage({hasTouch:true});
   const modules=['/plyr-vendor.js','/trailer-player.js','/media-library.js','/media-metadata.js','/cinema-library.js','/cinema-styles.js'];
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
@@ -24,7 +24,7 @@ try {
     getAvailablePlaybackRates(){return [1]} getVideoLoadedFraction(){return 1}
     getVideoUrl(){return 'https://www.youtube.com/watch?v=abcdefghijk'}
     mute(){} unMute(){} setVolume(){} setPlaybackRate(){} seekTo(){} stopVideo(){}
-    playVideo(){document.body.dataset.played='yes'}
+    playVideo(){document.body.dataset.played='yes';this.o.events.onStateChange({target:this,data:1})}
     pauseVideo(){document.body.dataset.paused='yes'}
   }};
   window.onYouTubeIframeAPIReady();`;
@@ -58,6 +58,7 @@ try {
     await page.setViewportSize({width,height});
     await button.click();
     await modal.locator('iframe').waitFor();
+    await modal.evaluate(el=>Promise.all(el.getAnimations().map(anim=>anim.finished)));
     const player=modal.frameLocator('iframe');
     assert.equal(await modal.locator('iframe').getAttribute('sandbox'),'allow-scripts');
     await player.locator('.plyr__controls').waitFor({timeout:4500});
@@ -68,6 +69,7 @@ try {
       const full=player.locator('[data-plyr=fullscreen]');
       await full.click({timeout:2000});
       await page.waitForFunction(()=>!!document.fullscreenElement,null,{timeout:2000});
+      await player.locator('[data-plyr=fullscreen][aria-pressed=true]').waitFor({timeout:2000});
       await full.click({timeout:2000});
       await page.waitForFunction(()=>!document.fullscreenElement,null,{timeout:2000});
     }
@@ -76,11 +78,28 @@ try {
     assert.equal(await player.locator('body').getAttribute('data-played'),'yes');
     assert.ok(await modal.evaluate(el=>el.matches(':modal') && getComputedStyle(el,'::backdrop').backdropFilter.includes('blur')));
     const rect=await modal.boundingBox();
+    if(process.env.PREVIEW_SHOTS)await page.screenshot({path:process.env.PREVIEW_SHOTS+width+'.png'});
     assert.ok(Math.abs(rect.x+rect.width/2-width/2)<2 && Math.abs(rect.y+rect.height/2-height/2)<2);
     assert.ok(rect.width<=width && rect.height<=height);
+    assert.ok(rect.width<=width*.85+1 && Math.abs(rect.width/rect.height-16/9)<.02);
+    const bar=player.locator('.plyr__controls');
+    assert.ok(await bar.evaluate(el=>getComputedStyle(el).backdropFilter.includes('blur') && el.scrollWidth<=el.clientWidth+1));
+    {
+      await page.mouse.move(width/2,height/2);
+      await page.waitForFunction(()=>document.querySelector('main').shadowRoot.querySelector('.trailer-idle'),null,{timeout:4500});
+      await page.waitForFunction(()=>getComputedStyle(document.querySelector('main').shadowRoot.querySelector('header')).opacity==='0',null,{timeout:1000});
+      await bar.evaluate(el=>Promise.all(el.getAnimations().map(anim=>anim.finished)));
+      assert.equal(await modal.locator('header').evaluate(el=>getComputedStyle(el).opacity),'0');
+      assert.equal(await bar.evaluate(el=>getComputedStyle(el).opacity),'0');
+      if(width===390)await page.touchscreen.tap(width/2,height/2);
+      else if(width===844)await page.keyboard.press('Tab');
+      else await page.mouse.move(width/2+30,height/2);
+      await page.waitForFunction(()=>!document.querySelector('main').shadowRoot.querySelector('.trailer-idle'),null,{timeout:1500});
+    }
     if(close==='Escape')await page.keyboard.press('Escape');
     if(close==='button')await modal.locator('button').click();
     if(close==='backdrop')await page.mouse.click(4,4);
+    await modal.waitFor({state:'detached',timeout:1200});
     assert.equal(await modal.count(),0);
     assert.ok(await button.evaluate(el=>el.matches(':focus')));
   }
@@ -92,6 +111,7 @@ try {
   await modal.locator('iframe:not([sandbox])').waitFor({timeout:3000});
   assert.match(await modal.locator('iframe').getAttribute('src'),/^https:\/\/www\.youtube-nocookie\.com\/embed\/abcdefghijk/);
   await modal.locator('button').click();
+  assert.equal(await modal.count(),0,'reduced motion closes immediately');
   const result=page.evaluate(async()=>{
     const {prepareMediaPreview,setMediaBackdrop}=await import('/media-library.js');
     const target=document.querySelector('main').shadowRoot.querySelector('.cinema-hero-backdrop');

@@ -57,34 +57,41 @@ export const cinemaStyles = `
   .library-trailer { display:inline-block; color:#6ce6ed; border:1px solid #34586b; border-radius:7px; padding:8px 12px; margin:8px 0; text-decoration:none; }
   .library-actions { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
   .cinema-trailer-window {
-    position:fixed; inset:0; margin:auto; padding:0; box-sizing:border-box;
-    width:min(920px,calc(100vw - 32px)); max-height:calc(100vh - 24px);
-    background:#09121c; color:#f1f7fb; border:1px solid #a7dbef38;
-    border-radius:18px; box-shadow:0 24px 96px #02101e99; overflow:auto;
+    position:fixed; inset:0; margin:auto; padding:0; border:0; box-sizing:border-box;
+    width:min(85vw,156vh); width:min(85vw,156dvh); max-width:none; max-height:none;
+    aspect-ratio:16/9; overflow:hidden; background:#060d14; color:#f4fbff;
+    border-radius:clamp(12px,1.4vw,24px); box-shadow:0 32px 110px #020913a8;
   }
-  .cinema-trailer-window header { display:flex; align-items:center; gap:12px; padding:10px 14px 10px 20px; background:linear-gradient(115deg,#14303d,#0c1722 65%); }
-  .cinema-trailer-window header::before { content:''; width:3px; height:18px; background:#6ce6ed; border-radius:3px; }
-  .cinema-trailer-window strong { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:1rem; }
-  .cinema-trailer-window .cinema-trailer-close { display:grid; place-items:center; width:40px; height:40px; background:#ffffff0d; color:#eff8fc; border:1px solid #ffffff24; border-radius:50%; cursor:pointer; padding:0; }
-  .cinema-trailer-window .cinema-trailer-close:is(:hover,:focus-visible) { color:#081825; background:#6ce6ed; }
-  .cinema-trailer-window iframe { display:block; width:100%; aspect-ratio:16/9; border:0; background:#000; }
-  .cinema-trailer-window > a { display:block; width:fit-content; margin-left:auto; padding:12px 18px; font-size:.8rem; color:#8ee6f0; text-decoration:none; }
-  .cinema-trailer-window > a:hover { text-decoration:underline; }
+  .cinema-trailer-window iframe { display:block; width:100%; aspect-ratio:16/9; border:0; background:#060d14; }
+  .cinema-trailer-window header {
+    position:absolute; inset:0 0 auto; z-index:1; display:flex; align-items:center;
+    padding:clamp(10px,2vw,32px); padding-bottom:clamp(26px,5vw,88px); gap:10px;
+    background:linear-gradient(#030c18b3,transparent); pointer-events:none;
+    transition:opacity .25s ease, transform .25s ease;
+  }
+  .cinema-trailer-window header strong {
+    flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+    font:600 clamp(15px,1.7vw,28px)/1.2 system-ui; letter-spacing:-.025em; text-shadow:0 2px 8px #000a;
+  }
+  .cinema-trailer-window header :is(a,.cinema-trailer-close) {
+    pointer-events:auto; display:grid; place-items:center; box-sizing:border-box;
+    width:44px; height:44px; padding:0; flex:none; border-radius:50%; cursor:pointer;
+    background:#0b1a2e8c; color:#fff; border:1px solid #e5faff35;
+    -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px);
+  }
+  .cinema-trailer-window header svg { width:22px; height:22px; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; fill:none; }
+  .cinema-trailer-window header :is(a,.cinema-trailer-close):is(:hover,:focus-visible) { color:#081825; background:#6ce6ed; }
+  .cinema-trailer-window.trailer-idle header:not(:focus-within):not(:hover) { opacity:0; transform:translateY(-6px); }
+  .cinema-trailer-window.trailer-idle header:not(:focus-within):not(:hover) > * { pointer-events:none; }
   .cinema-trailer-window::backdrop {
-    background:rgba(134,157,179,.44);
-    -webkit-backdrop-filter:blur(16px) saturate(.58);
-    backdrop-filter:blur(16px) saturate(.58);
+    background:rgba(82,108,136,.52);
+    -webkit-backdrop-filter:blur(24px) saturate(.55); backdrop-filter:blur(24px) saturate(.55);
   }
   @media(prefers-reduced-motion:no-preference) {
-    .cinema-trailer-window[open] { animation:mediarr-trailer-in .2s ease-out; }
-    @keyframes mediarr-trailer-in { from { opacity:0; transform:translateY(8px) scale(.98); } }
+    .cinema-trailer-window[open] { animation:mediarr-trailer-in .24s cubic-bezier(.2,.8,.2,1); }
+    @keyframes mediarr-trailer-in { from { opacity:0; transform:scale(.94); } }
   }
-  @supports (height:100dvh) {
-    .cinema-trailer-window {
-      width:min(920px,calc(100vw - 32px),max(280px,calc((100dvh - 132px) * 16 / 9)));
-      max-height:calc(100dvh - 24px);
-    }
-  }
+  @media(prefers-reduced-motion:reduce) { .cinema-trailer-window header { transition:none; } }
   .library-episode-status { color:#6ce6ed; line-height:1.6; }
   .cinema-unseen:has(input:disabled) { opacity:.45; cursor:default; }
   .cinema-rail { display:grid; grid-auto-flow:column; grid-auto-columns:calc((100% - 5 * 14px) / 6); gap:14px; overflow-x:auto; padding:3px 3px 12px; scroll-snap-type:x proximity; scrollbar-width:thin; scrollbar-color:#344957 transparent; align-items:start; }
