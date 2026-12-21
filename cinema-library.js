@@ -443,17 +443,9 @@ export class CinemaLibraryView extends MediaLibraryView {
   }
 
   closeTrailer(immediate=false) {
-    const dialog=this.trailerWindow;
-    if(!dialog)return;
-    if(!immediate && dialog.open && dialog.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      if(dialog.dataset.closing)return;
-      dialog.dataset.closing='true';
-      const zoom=dialog.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.96)'}],
-        {duration:160,easing:'ease-in',fill:'forwards'});
-      const finish=()=>{if(this.trailerWindow===dialog)this.closeTrailer(true);};
-      zoom.finished.then(finish,finish);
-      return;
-    }
+    this.trailerExit?.remove();
+    this.trailerExit=null;
+    if(!this.trailerWindow)return;
     this.disposeTrailer?.();this.disposeTrailer=null;
     this.trailerWindow.querySelector('iframe')?.remove();
     this.trailerWindow.close();
@@ -462,6 +454,25 @@ export class CinemaLibraryView extends MediaLibraryView {
     this.trailerKeyHandler=null;
     if(this.trailerOpener?.isConnected)this.trailerOpener.focus({preventScroll:true});
     this.trailerOpener=null;
+
+    // Playback and modal focus must end immediately. Animate only the empty
+    // glass surface. It never contains an iframe or an interactive element.
+    if(immediate || !this.shell.isConnected || matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    const exit=document.createElement('div');
+    if(!exit.showPopover || !exit.animate)return;
+    exit.popover='manual';
+    exit.className='cinema-trailer-exit';
+    exit.setAttribute('aria-hidden','true');
+    exit.inert=true;
+    this.trailerExit=exit;
+    this.shell.append(exit);
+    exit.showPopover();
+    const remove=()=>{
+      exit.remove();
+      if(this.trailerExit===exit)this.trailerExit=null;
+    };
+    exit.animate([{opacity:.85,transform:'scale(1)'},{opacity:0,transform:'scale(.96)'}],
+      {duration:160,easing:'ease-out'}).finished.then(remove,remove);
   }
 
   renderSearch() {

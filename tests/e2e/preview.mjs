@@ -99,8 +99,9 @@ try {
     if(close==='Escape')await page.keyboard.press('Escape');
     if(close==='button')await modal.locator('button').click();
     if(close==='backdrop')await page.mouse.click(4,4);
-    await modal.waitFor({state:'detached',timeout:1200});
-    assert.equal(await modal.count(),0);
+    assert.equal(await modal.count(),0,'synchronous dialog removal');
+    assert.equal(await page.locator('iframe').count(),0,'synchronous playback teardown');
+    await page.locator('.cinema-trailer-exit').waitFor({state:'detached',timeout:1000});
     assert.ok(await button.evaluate(el=>el.matches(':focus')));
   }
   fail=true;
@@ -112,6 +113,7 @@ try {
   assert.match(await modal.locator('iframe').getAttribute('src'),/^https:\/\/www\.youtube-nocookie\.com\/embed\/abcdefghijk/);
   await modal.locator('button').click();
   assert.equal(await modal.count(),0,'reduced motion closes immediately');
+  assert.equal(await page.locator('.cinema-trailer-exit').count(),0);
   const result=page.evaluate(async()=>{
     const {prepareMediaPreview,setMediaBackdrop}=await import('/media-library.js');
     const target=document.querySelector('main').shadowRoot.querySelector('.cinema-hero-backdrop');

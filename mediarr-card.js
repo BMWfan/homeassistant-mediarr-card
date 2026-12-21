@@ -1715,17 +1715,9 @@ class CinemaLibraryView extends MediaLibraryView {
   }
 
   closeTrailer(immediate=false) {
-    const dialog=this.trailerWindow;
-    if(!dialog)return;
-    if(!immediate && dialog.open && dialog.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      if(dialog.dataset.closing)return;
-      dialog.dataset.closing='true';
-      const zoom=dialog.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.96)'}],
-        {duration:160,easing:'ease-in',fill:'forwards'});
-      const finish=()=>{if(this.trailerWindow===dialog)this.closeTrailer(true);};
-      zoom.finished.then(finish,finish);
-      return;
-    }
+    this.trailerExit?.remove();
+    this.trailerExit=null;
+    if(!this.trailerWindow)return;
     this.disposeTrailer?.();this.disposeTrailer=null;
     this.trailerWindow.querySelector('iframe')?.remove();
     this.trailerWindow.close();
@@ -1734,6 +1726,25 @@ class CinemaLibraryView extends MediaLibraryView {
     this.trailerKeyHandler=null;
     if(this.trailerOpener?.isConnected)this.trailerOpener.focus({preventScroll:true});
     this.trailerOpener=null;
+
+    // Playback and modal focus must end immediately. Animate only the empty
+    // glass surface. It never contains an iframe or an interactive element.
+    if(immediate || !this.shell.isConnected || matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    const exit=document.createElement('div');
+    if(!exit.showPopover || !exit.animate)return;
+    exit.popover='manual';
+    exit.className='cinema-trailer-exit';
+    exit.setAttribute('aria-hidden','true');
+    exit.inert=true;
+    this.trailerExit=exit;
+    this.shell.append(exit);
+    exit.showPopover();
+    const remove=()=>{
+      exit.remove();
+      if(this.trailerExit===exit)this.trailerExit=null;
+    };
+    exit.animate([{opacity:.85,transform:'scale(1)'},{opacity:0,transform:'scale(.96)'}],
+      {duration:160,easing:'ease-out'}).finished.then(remove,remove);
   }
 
   renderSearch() {
@@ -1862,12 +1873,19 @@ const cinemaStyles = `
   .cinema-episode-status { color:#6ce6ed; line-height:1.5; font-size:.75rem; }
   .library-trailer { display:inline-block; color:#6ce6ed; border:1px solid #34586b; border-radius:7px; padding:8px 12px; margin:8px 0; text-decoration:none; }
   .library-actions { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
-  .cinema-trailer-window {
+  .cinema-trailer-window, .cinema-trailer-exit {
     position:fixed; inset:0; margin:auto; padding:0; border:0; box-sizing:border-box;
     width:min(85vw,156vh); width:min(85vw,156dvh); max-width:none; max-height:none;
     aspect-ratio:16/9; overflow:hidden; background:#060d14; color:#f4fbff;
     border-radius:clamp(12px,1.4vw,24px); box-shadow:0 32px 110px #020913a8;
   }
+  .cinema-trailer-exit, .cinema-trailer-exit::backdrop { pointer-events:none; }
+  .cinema-trailer-exit { height:auto; background:linear-gradient(140deg,#172e3e,#060d14 70%); }
+  .cinema-trailer-exit::backdrop {
+    background:rgba(82,108,136,.52); backdrop-filter:blur(24px);
+    animation:mediarr-glass-out .16s ease-out forwards;
+  }
+  @keyframes mediarr-glass-out { to { opacity:0; backdrop-filter:blur(0); } }
   .cinema-trailer-window iframe { display:block; width:100%; aspect-ratio:16/9; border:0; background:#060d14; }
   .cinema-trailer-window header {
     position:absolute; inset:0 0 auto; z-index:1; display:flex; align-items:center;
