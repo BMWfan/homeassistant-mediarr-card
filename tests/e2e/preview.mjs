@@ -10,21 +10,35 @@ try {
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   // Only the YouTube API is simulated. Run the shipped Plyr code in its real sandbox.
-  let fail=false;
+  let fail=false,mode='normal';
   const sdk=`window.YT={Player:class {
     constructor(el,options){
       this.o=options;
+      this.state=({paused:2,playing:1,buffering:3})[mode]??-1;
+      this.calls=0;
       if(options.host!=='https://www.youtube-nocookie.com'||options.videoId!=='abcdefghijk')throw Error('wrong provider');
       const frame=document.createElement('iframe');
       frame.src=options.host+'/embed/'+options.videoId;
       el.appendChild(frame);
-      setTimeout(()=>options.events.onReady({target:this}),10);
+      setTimeout(()=>{
+        options.events.onReady({target:this});
+        if(mode==='buffering')setTimeout(()=>{
+          this.state=1;
+          this.o.events.onStateChange({target:this,data:1});
+        },350);
+      },mode==='blocked'?550:10);
     }
     getDuration(){return 120} getCurrentTime(){return 0} getPlaybackRate(){return 1}
     getAvailablePlaybackRates(){return [1]} getVideoLoadedFraction(){return 1}
     getVideoUrl(){return 'https://www.youtube.com/watch?v=abcdefghijk'}
     mute(){} unMute(){} setVolume(){} setPlaybackRate(){} seekTo(){} stopVideo(){}
-    playVideo(){document.body.dataset.played='yes';this.o.events.onStateChange({target:this,data:1})}
+    getPlayerState(){return this.state}
+    playVideo(){
+      document.body.dataset.calls=String(++this.calls);
+      if(mode==='blocked'&&this.calls===1)return;
+      document.body.dataset.played='yes';this.state=1;
+      this.o.events.onStateChange({target:this,data:1});
+    }
     pauseVideo(){document.body.dataset.paused='yes'}
   }};
   window.onYouTubeIframeAPIReady();`;
@@ -33,7 +47,7 @@ try {
   const stalled=new Promise(resolve=>{release=resolve;});
   await page.route('**/*',async route=>{
     const url=new URL(route.request().url());
-    if(url.href==='https://www.youtube.com/iframe_api')return route.fulfill({contentType:'text/javascript',body:fail?"parent.postMessage('mediarr-trailer:failed','*')":sdk});
+    if(url.href==='https://www.youtube.com/iframe_api')return route.fulfill({contentType:'text/javascript',body:fail?"parent.postMessage('mediarr-trailer:failed','*')":"const mode="+JSON.stringify(mode)+";"+sdk});
     if(url.hostname==='www.youtube-nocookie.com')return route.fulfill({contentType:'text/html',body:'Video fixture'});
     if(url.origin!=='https://preview.invalid')return route.abort();
     if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:'<main></main>'});
@@ -60,21 +74,28 @@ try {
     await modal.locator('iframe').waitFor();
     await modal.evaluate(el=>Promise.all(el.getAnimations().map(anim=>anim.finished)));
     const player=modal.frameLocator('iframe');
+    await player.locator('body[data-played=yes]').waitFor({timeout:2700});
+    await player.locator('.startup').waitFor({state:'hidden',timeout:1500});
+    assert.equal(await player.locator('body').getAttribute('data-calls'),'1');
     assert.equal(await modal.locator('iframe').getAttribute('sandbox'),'allow-scripts');
     await player.locator('.plyr__controls').waitFor({timeout:4500});
     assert.ok(await player.locator('body').evaluate(()=>{try{void parent.document;return false;}catch{return true;}}));
     assert.ok(await player.locator('body').evaluate(()=>![document.baseURI,document.referrer].some(value=>value.includes('syntheticDashboard'))),'dashboard query must remain private');
     assert.ok(await player.locator('.plyr__controls svg:visible').first().evaluate(svg=>svg.getBBox().width>0),'local controls need visible icons');
     if(width===1440){
+      await player.locator('.plyr').hover();
+      await player.locator('.plyr:not(.plyr--hide-controls)').waitFor({timeout:1500});
       const full=player.locator('[data-plyr=fullscreen]');
       await full.click({timeout:2000});
       await page.waitForFunction(()=>!!document.fullscreenElement,null,{timeout:2000});
       await player.locator('[data-plyr=fullscreen][aria-pressed=true]').waitFor({timeout:2000});
+      await page.mouse.move(width/2,height/2,{steps:5});
+      await player.locator(".plyr:not(.plyr--hide-controls)").waitFor({timeout:1500});
       await full.click({timeout:2000});
       await page.waitForFunction(()=>!document.fullscreenElement,null,{timeout:2000});
     }
     assert.equal(await player.locator('.plyr').evaluate(el=>getComputedStyle(el).getPropertyValue('--plyr-color-main').trim()),'#6ce6ed');
-    await player.locator('.plyr__controls [data-plyr=play]').click({timeout:2000});
+
     assert.equal(await player.locator('body').getAttribute('data-played'),'yes');
     assert.ok(await modal.evaluate(el=>el.matches(':modal') && getComputedStyle(el,'::backdrop').backdropFilter.includes('blur')));
     const rect=await modal.boundingBox();
@@ -83,9 +104,11 @@ try {
     assert.ok(rect.width<=width && rect.height<=height);
     assert.ok(rect.width<=width*.85+1 && Math.abs(rect.width/rect.height-16/9)<.02);
     const bar=player.locator('.plyr__controls');
+    await bar.locator('[data-plyr=play]').focus();
     assert.ok(await bar.evaluate(el=>getComputedStyle(el).backdropFilter.includes('blur') && el.scrollWidth<=el.clientWidth+1));
     {
-      await page.mouse.move(width/2,height/2);
+      await page.mouse.move(width/2+5,height/2,{steps:4});
+      await page.waitForFunction(()=>!document.querySelector('main').shadowRoot.querySelector('.trailer-idle'),null,{timeout:1500});
       await page.waitForFunction(()=>document.querySelector('main').shadowRoot.querySelector('.trailer-idle'),null,{timeout:4500});
       await page.waitForFunction(()=>getComputedStyle(document.querySelector('main').shadowRoot.querySelector('header')).opacity==='0',null,{timeout:1000});
       await bar.evaluate(el=>Promise.all(el.getAnimations().map(anim=>anim.finished)));
@@ -103,6 +126,30 @@ try {
     assert.equal(await page.locator('iframe').count(),0,'synchronous playback teardown');
     await page.locator('.cinema-trailer-exit').waitFor({state:'detached',timeout:1000});
     assert.ok(await button.evaluate(el=>el.matches(':focus')));
+  }
+  for(mode of ['blocked','paused']){
+    await button.click();
+    const player=modal.frameLocator('iframe');
+    if(mode==='blocked')await player.getByRole('status').waitFor({timeout:1200});
+    const play=player.getByRole('button',{name:'Trailer starten',exact:true});
+    await play.waitFor({timeout:3000});
+    assert.equal(await player.locator('body').getAttribute('data-calls'),mode==='paused'?null:'1');
+    assert.equal(await player.locator('body').getAttribute('data-played'),null);
+    if(mode==='blocked')await play.tap();
+    else await play.press('Enter');
+    await player.locator('body[data-played=yes]').waitFor({timeout:1500});
+    await play.waitFor({state:'hidden',timeout:1200});
+    await modal.locator('button').click();
+    assert.equal(await modal.count(),0);
+  }
+  for(mode of ['playing','buffering']){
+    await button.click();
+    const player=modal.frameLocator('iframe');
+    await player.locator('.plyr__controls').waitFor({timeout:3000});
+    await player.locator('.startup').waitFor({state:'hidden',timeout:1500});
+    assert.equal(await player.locator('body').getAttribute('data-calls'),null,'never restart a playing or buffering video');
+    await modal.locator('button').click();
+    assert.equal(await modal.count(),0);
   }
   fail=true;
   await page.emulateMedia({reducedMotion:'reduce'});
@@ -129,5 +176,5 @@ try {
   release();
   assert.match(await result,/slow/);
   assert.deepEqual(errors,[]);
-  console.log('PASS: modal positioning, backdrop, focus, dismissal and preview recovery');
+  console.log('PASS: trailer startup, blocked autoplay, provider states, focus, dismissal and preview recovery');
 } finally {await browser.close();}

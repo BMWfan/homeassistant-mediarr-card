@@ -35,7 +35,21 @@ html,body,#player,.plyr{margin:0;width:100%;height:100%;overflow:hidden;backgrou
 .plyr button:focus-visible{outline:2px solid #fff;outline-offset:2px}
 @media(max-width:500px){.plyr{--plyr-control-spacing:7px;--plyr-control-icon-size:16px}.plyr--full-ui .plyr__volume input[type=range]{display:none}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.startup{
+  position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:5;
+  color:#e4fbff;background:#0d2435ef;border:1px solid #6ce6ed6b;border-radius:32px;
+  padding:12px 20px;font:600 15px/1.3 system-ui;white-space:nowrap;pointer-events:none
+}
+.startup button{background:#6ce6ed;color:#07151e;border:0;border-radius:32px;
+  padding:13px 22px;cursor:pointer;pointer-events:auto;font:inherit;box-shadow:0 4px 24px #6ce6ed40}
+.startup button:focus-visible{outline:2px solid white;outline-offset:3px}
+.startup:has(button:not([hidden])){background:none;border:0;padding:0}
+.startup:not([hidden]) ~ .plyr .plyr__control--overlaid{display:none}
 </style></head><body>
+<div class="startup">
+  <span role="status">${lang==='de'?'Trailer wird geladen …':'Loading trailer…'}</span>
+  <button type="button" hidden><span aria-hidden="true">▶　</span>${lang==='de'?'Trailer starten':'Play trailer'}</button>
+</div>
 <div hidden>${plyrIcons}</div><div id="player" data-plyr-provider="youtube" data-plyr-embed-id="${id}"></div>
 <script>${plyrScript}</script>
 <script>
@@ -54,10 +68,35 @@ const player=new Plyr('#player',{
     volume:'Lautstärke',seek:'Spulen',enterFullscreen:'Vollbild',exitFullscreen:'Vollbild beenden',
     currentTime:'Wiedergabezeit',duration:'Dauer'}:{}
 });
-player.on('ready',()=>report('ready'));
+// Plyr can be ready long before YouTube actually starts. Only confirmed
+// playback dismisses the initial UI. Never retry a pause or change volume.
+const startup=document.querySelector('.startup');
+const start=startup.querySelector('button');
+let promptTimer;
+function started(){
+  clearTimeout(promptTimer);
+  startup.hidden=true;
+}
+function offerPlay(){
+  if(startup.hidden)return;
+  startup.querySelector('[role=status]').hidden=true;
+  start.hidden=false;
+}
+player.on('playing',started);
+player.on('ready',()=>{
+  report('ready');
+  const video=player.embed;
+  const state=video.getPlayerState?.();
+  if(state===1 || startup.hidden)return started();
+  promptTimer=setTimeout(offerPlay,1200);
+  // Only an unstarted or cued video needs an explicit start request.
+  if(state===-1 || state===5)video.playVideo();
+  else if(state!==3)offerPlay();
+});
+start.addEventListener('click',()=>player.embed.playVideo());
 player.on('error',()=>report('failed'));
 // Let Plyr decide when it is safe to hide controls (seeking, touch, pause).
-player.on('controlshidden',()=>report('idle'));
+player.on('controlshidden',()=>{if(startup.hidden)report('idle');});
 player.on('controlsshown',()=>report('active'));
 document.addEventListener('keydown',event=>{
   if(event.key==='Escape'&&!document.fullscreenElement&&!player.fullscreen.active)report('close');
