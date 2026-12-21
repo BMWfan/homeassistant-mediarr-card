@@ -79,6 +79,15 @@ export class CinemaLibraryView extends MediaLibraryView {
     this.shell.querySelector('.cinema-back').onclick=()=>this.back();
     this.shell.querySelector('.cinema-refresh-connections').onclick=async event=>{const button=event.currentTarget;button.disabled=true;await Promise.allSettled([this.loadLibrary(true),this.loadRequestCapabilities(),this.loadPlayback(),this.loadDiscovery()]);if(button.isConnected)button.disabled=false;};
     this.shell.querySelector('.cinema-download-shortcut').onclick=()=>{this.input.value='';this.back(false);this.scheduleSearch();this.home.querySelector('.cinema-downloads')?.scrollIntoView({behavior:'smooth',block:'start'});};
+    // Sensors and discovery may have different artwork for the same title.
+    // Give the first library page priority without waiting out a slow backend.
+    const state=this.card._fullLibraryState;
+    if(!state.groups && !state.loaded && !state.error && !this.detailKey){
+      this.initialArtworkTimer=setTimeout(()=>{
+        this.initialArtworkTimer=null;
+        if(this.alive && this.card.isConnected)this.render();
+      },600);
+    }
     this.refresh();this.loadLibrary(false,true);this.loadDiscovery();this.loadCollections();
     this.startRequestChecks();
     this.loadPlayback();
@@ -210,14 +219,22 @@ export class CinemaLibraryView extends MediaLibraryView {
     return `<div class="cinema-rail" data-rail="${name}" role="region" aria-label="${esc(name)}">${entries.length?entries.slice(0,limit).map(entry=>this.poster(entry)).join(''):`<p class="cinema-empty">${esc(empty||this.label('Keine passenden Titel.','No matching titles.'))}</p>`}${entries.length>limit?`<button class="cinema-rail-more" type="button" data-more="${name}">${esc(this.label('Mehr anzeigen','Show more'))}</button>`:''}</div>`;
   }
 
+  hasLibraryContent() {
+    return !this.initialArtworkTimer && super.hasLibraryContent();
+  }
+
   render() {
     if(!this.shell)return;
     const railScroll=new Map([...this.home.querySelectorAll('[data-rail]')].map(el=>[el.dataset.rail,el.scrollLeft]));
     const activeButton=this.home.querySelector('button:focus');
     const activeKey=activeButton?.dataset.selectKey;
     const state=this.card._fullLibraryState;
+    if(this.initialArtworkTimer && (state.groups || state.loaded || state.error || this.detailKey || this.input.value.trim())){
+      clearTimeout(this.initialArtworkTimer);
+      this.initialArtworkTimer=null;
+    }
     this.renderLibraryStatus(this.shell.querySelector('.cinema-library-status'));
-    if(state.loading&&!this.hasLibraryContent()){this.home.hidden=true;this.shell.querySelector('.cinema-detail').hidden=true;this.shell.querySelector('.cinema-search-results').hidden=true;return;}
+    if(this.initialArtworkTimer || (state.loading&&!this.hasLibraryContent())){this.home.hidden=true;this.shell.querySelector('.cinema-detail').hidden=true;this.shell.querySelector('.cinema-search-results').hidden=true;return;}
     const downloads=this.entries.filter(entry=>mediaDownload(entry));
     this.shell.querySelector('.cinema-download-shortcut span').textContent=downloads.length||'';
     this.shell.querySelector('.cinema-detail').hidden=!this.detailKey;
@@ -618,5 +635,5 @@ export class CinemaLibraryView extends MediaLibraryView {
       img.addEventListener('error',()=>{img._artFailed=true;img.hidden=true;scheduleRetry();});
     });
   }
-  destroy() {this.stopPosterLoading();clearInterval(this.playbackTimer);this.closeTrailer(true);this.alive=false;for(const timer of this.artworkTimers||[])clearTimeout(timer);this.artworkTimers?.clear();++this.discoveryVersion;++this.collectionVersion;if(this.playerDialog){this.playerDialog.close();this.playerDialog.remove();this.playerDialog=null;}super.destroy();this.card.classList.remove('mediarr-cinema');}
+  destroy() {clearTimeout(this.initialArtworkTimer);this.stopPosterLoading();clearInterval(this.playbackTimer);this.closeTrailer(true);this.alive=false;for(const timer of this.artworkTimers||[])clearTimeout(timer);this.artworkTimers?.clear();++this.discoveryVersion;++this.collectionVersion;if(this.playerDialog){this.playerDialog.close();this.playerDialog.remove();this.playerDialog=null;}super.destroy();this.card.classList.remove('mediarr-cinema');}
 }

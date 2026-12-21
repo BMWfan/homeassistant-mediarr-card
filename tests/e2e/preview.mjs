@@ -251,6 +251,60 @@ try {
   assert.equal(await resultImages.count(),1);
   await page.waitForFunction(()=>document.querySelector('main').shadowRoot.querySelector('.cinema-result-poster img').naturalWidth>0,null,{timeout:3500});
   assert.ok(posterRequests.some(path=>path.endsWith('/results/59')));
+  // The same title can have different artwork in the sensor and full library.
+  const firstPaint=await page.evaluate(async()=>{
+    const {CinemaLibraryView}=await import('/cinema-library.js');
+    const start=(warm=false)=>{
+      const card=document.createElement('section');
+      document.body.append(card);
+      card.innerHTML='<div class="card-content"><div></div></div>';
+      card.content=card.querySelector('.card-content div');
+      const item={media_type:'movie',tmdb_id:42,title:'Orbit',poster:'/sensor-en.svg',banner:'/banner.svg',watched:false};
+      card._mediaLabel=de=>de;
+      card.config={plex_entity:'sensor.plex'};
+      let respond;
+      const library=new Promise(resolve=>{respond=resolve;});
+      card._hass={language:'de',states:{'sensor.plex':{state:'1',attributes:{data:[item]}}},
+        callWS:async req=>req.type==='mediarr/library'?library:{}};
+      const groups={plex:[{...item,poster:'/library-de.svg'}]};
+      if(warm)card._fullLibraryState={groups,loaded:true};
+      const view=new CinemaLibraryView(card);
+      const cover=()=>card.querySelector('.cinema-poster img')?.getAttribute('src');
+      view.mount();
+      return {
+        cover,card,view,
+        finish:async(fail=false)=>{
+          respond(fail?{}:{total_pages:1,complete:true,groups});
+          await card._fullLibraryState.activeLoad;
+          const src=cover();
+          view.destroy();card.remove();
+          return src;
+        }
+      };
+    };
+    const cold=start();
+    const before=cold.cover();
+    await new Promise(resolve=>setTimeout(resolve,200));
+    const during=cold.cover();
+    const after=await cold.finish();
+    const warm=start(true);
+    const cached=warm.cover();
+    await warm.finish();
+    const failed=await start().finish(true);
+    const slow=start();
+    await new Promise(resolve=>setTimeout(resolve,750));
+    const fallback=slow.cover();
+    const recovered=await slow.finish();
+    const searching=start();
+    searching.view.input.value='Orbit';
+    searching.view.render();
+    const searchable=!!searching.card.querySelector('.cinema-search-result');
+    await searching.finish();
+    return {before,during,after,cached,failed,fallback,recovered,searchable};
+  });
+  assert.deepEqual(firstPaint,{before:undefined,during:undefined,after:'/library-de.svg',
+    cached:'/library-de.svg',failed:'/sensor-en.svg',fallback:'/sensor-en.svg',
+    recovered:'/library-de.svg',searchable:true});
   assert.deepEqual(errors,[]);
   console.log('PASS: direct navigation, no SDK, responsive modal, fullscreen, focus, dismissal, delayed load and preview recovery');
 } finally {await browser.close();}
