@@ -269,7 +269,13 @@ try {
  }
  await page.setViewportSize({width:820,height:1180});
  assert.equal(await source.evaluate(el=>el.scrollWidth>el.clientWidth),false);
- await tapControl(source.locator('.cinema-library-section .cinema-poster').first());
+ const touchCover=source.locator('.cinema-library-section .cinema-poster').first();
+ await tapControl(touchCover);
+ await source.locator('.cinema-library-section .cinema-poster[aria-current="true"]').waitFor();
+ assert.equal(await source.locator('.cinema-back').isVisible(),false);
+ assert.equal(await source.locator('.cinema-hero h1').textContent(),await touchCover.getAttribute('aria-label'));
+ assert.match(await touchCover.locator('.cinema-poster-art').evaluate(el=>getComputedStyle(el).boxShadow),/rgb\(43, 214, 228\).*2px/);
+ await tapControl(touchCover);
  await source.locator('.cinema-back').waitFor();
  await page.setViewportSize({width:1180,height:820});
  assert.equal(await source.evaluate(el=>el.scrollWidth>el.clientWidth),false);
