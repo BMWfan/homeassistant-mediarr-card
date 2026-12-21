@@ -42,7 +42,7 @@ try {
   });
   const button=page.getByRole('button',{name:'Trailer',exact:true});
   const modal=page.locator('.cinema-trailer-window');
-  for(const [width,height,close] of [[1440,900,'Escape'],[390,844,'button'],[844,390,'backdrop']]){
+  for(const [width,height,close] of [[1440,900,'Escape'],[1920,1080,'button'],[390,844,'button'],[844,390,'backdrop']]){
     await page.setViewportSize({width,height});
     const before=embeds.length;
     const direct=page.waitForRequest(r=>r.url().startsWith('https://www.youtube-nocookie.com/embed/'),{timeout:2500});
@@ -65,12 +65,15 @@ try {
     assert.ok(await video.locator('body').evaluate(()=>{try{void parent.document;return false;}catch{return true;}}));
     await modal.evaluate(el=>Promise.all(el.getAnimations().map(anim=>anim.finished)));
     assert.ok(await modal.evaluate(el=>el.matches(':modal') && getComputedStyle(el,'::backdrop').backdropFilter.includes('blur')));
+    assert.equal(await modal.evaluate(el=>getComputedStyle(el,'::backdrop').backgroundColor),'rgba(211, 231, 247, 0.25)');
     assert.equal(await modal.locator('strong').innerText(),'Die Odyssee');
     const rect=await modal.boundingBox();
     assert.ok(Math.abs(rect.x+rect.width/2-width/2)<2 && Math.abs(rect.y+rect.height/2-height/2)<2);
     const player=await frame.boundingBox();
     const header=await modal.locator('header').boundingBox();
-    assert.ok(rect.width<=width*.85+1 && rect.height<=height);
+    assert.ok(rect.width<=width*.85+1 && rect.height<=height*.78+1);
+    if(width>=800)assert.ok(rect.width<=Math.min(width*.68,1080)+1);
+    if(width===390)assert.ok(rect.width>=width*.84);
     assert.ok(header.height>=44 && header.y+header.height<=player.y+.5);
     assert.ok(player.x>rect.x && player.y+player.height<rect.y+rect.height);
     assert.ok(player.height>=200);

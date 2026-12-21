@@ -63,8 +63,9 @@ export const cinemaStyles = `
     /* Reserve the title row, lower rim and border before sizing the 16:9 video. */
     --chrome:calc(var(--bar) + var(--rim) + 4px);
     position:fixed; inset:0; margin:auto; padding:0 var(--rim) var(--rim); box-sizing:border-box;
-    width:min(85vw,calc((92vh - var(--chrome)) * 16 / 9 + 2 * var(--rim) + 4px));
-    width:min(85vw,calc((92dvh - var(--chrome)) * 16 / 9 + 2 * var(--rim) + 4px));
+    --panel:clamp(min(85vw,480px),68vw,1080px);
+    width:min(var(--panel),calc((78vh - var(--chrome)) * 16 / 9 + 2 * var(--rim) + 4px));
+    width:min(var(--panel),calc((78dvh - var(--chrome)) * 16 / 9 + 2 * var(--rim) + 4px));
     max-width:none; max-height:none; overflow:hidden; color:#f4fbff;
     border:2px solid transparent; border-radius:calc(var(--rim) + 10px);
     background:linear-gradient(115deg,#071d2c,#070e1c 46%,#1d1031) padding-box,var(--edge) border-box;
@@ -75,7 +76,6 @@ export const cinemaStyles = `
   .cinema-trailer-exit, .cinema-trailer-exit::backdrop { pointer-events:none; }
   .cinema-trailer-exit::after { min-height:200px; content:""; display:block; margin-top:var(--bar); aspect-ratio:16/9; }
   .cinema-trailer-exit::backdrop {
-    background:rgba(4,11,26,.68); backdrop-filter:blur(24px);
     animation:mediarr-glass-out .16s ease-out forwards;
   }
   @keyframes mediarr-glass-out { to { opacity:0; backdrop-filter:blur(0); } }
@@ -109,9 +109,9 @@ export const cinemaStyles = `
   }
   .cinema-trailer-window header svg { width:22px; height:22px; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; fill:none; }
   .cinema-trailer-window header :is(a,.cinema-trailer-close):is(:hover,:focus-visible) { color:#081825; background:#6ce6ed; }
-  .cinema-trailer-window::backdrop {
-    background:rgba(4,11,26,.68);
-    -webkit-backdrop-filter:blur(24px) saturate(.55); backdrop-filter:blur(24px) saturate(.55);
+  .cinema-trailer-window::backdrop, .cinema-trailer-exit::backdrop {
+    background:rgba(211,231,247,.25);
+    -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px);
   }
   @media(prefers-reduced-motion:no-preference) {
     .cinema-trailer-window[open] { animation:mediarr-trailer-in .24s cubic-bezier(.2,.8,.2,1); }
