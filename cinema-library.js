@@ -1,5 +1,5 @@
 import { showTrailerLoading } from './trailer-player.js';
-import {MediaLibraryView, mediaEntriesForCard, mediaText, mediaNames, mediaImage, mediaBackdropImages, preloadMediaBackdrops, retainMediaBackdrops, prioritizeMediaBanner, prepareMediaPreview, setMediaBackdrop, mediaDownload, escapeMediaHtml, downloadBadge, hasUnwatchedMedia, seriesEpisodeLabel, metadataNamespace, mediaAddedTimestamp, inMediaLibrary} from './media-library.js';
+import {MediaLibraryView, mediaEntriesForCard, mediaText, mediaNames, mediaImage, mediaBackdropImages, retainMediaBackdrops, prioritizeMediaBanner, prepareMediaPreview, setMediaBackdrop, mediaDownload, escapeMediaHtml, downloadBadge, hasUnwatchedMedia, seriesEpisodeLabel, metadataNamespace, mediaAddedTimestamp, inMediaLibrary} from './media-library.js';
 
 const esc=escapeMediaHtml;
 const identity=item=>`${item.media_type}:${item.tmdb_id}`;
@@ -517,10 +517,10 @@ export class CinemaLibraryView extends MediaLibraryView {
     const query=this.input.value.trim().toLocaleLowerCase();
     const ids=new Set(this.catalog.map(identity));
     const visible=this.entries.filter(entry=>ids.has(entryIdentity(entry))||`${entry.title} ${entry.year} ${entry.summary}`.toLocaleLowerCase().includes(query));
-    preloadMediaBackdrops(this.card,visible);
+    // Results only show posters. Load full backdrops when opening details.
     this.shell.querySelector('.mediarr-search-status').textContent=`${visible.length} ${this.label('Treffer · Deine Mediathek und neue Titel','matches · Your library and new titles')}`;
     this.searchStatus.textContent=this.searching?this.label('Suche läuft …','Searching …'):this.searchError?this.label('Katalogsuche nicht verfügbar. Treffer aus deinen Daten werden angezeigt.','Catalog search unavailable. Showing matches from your data.'):query.length<2?this.label('Ab zwei Zeichen auch neue Titel finden.','Type at least two characters to find new titles.'):'';
-    const resultsMarkup=visible.slice(0,this.localLimit).map(entry=>`<button type="button" class="cinema-search-result" data-select-key="${esc(entry.key)}"><span class="cinema-result-poster">${entry.poster?`<img src="${esc(entry.poster)}" alt="">`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}${downloadBadge(entry,this.label.bind(this))}</span><span class="cinema-result-copy"><strong>${esc(entry.title)}</strong><small>${esc([entry.year,entry.kind==='tv'?this.label('Serie','Series'):this.label('Film','Movie'),entry.rating?`★ ${entry.rating}`:''].filter(Boolean).join(' · '))}</small><span>${esc(entry.summary)}</span></span><span class="cinema-availability cinema-availability-${entry.stage}">${esc(this.status(entry))}</span></button>`).join('')||`<p class="cinema-empty">${esc(this.label('Keine passenden Titel gefunden.','No matching titles found.'))}</p>`;
+    const resultsMarkup=visible.slice(0,this.localLimit).map((entry,index)=>`<button type="button" class="cinema-search-result" data-select-key="${esc(entry.key)}"><span class="cinema-result-poster">${entry.poster?`<img loading="lazy" fetchpriority="${index<4?'high':'auto'}" src="${esc(entry.poster)}" alt="">`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}${downloadBadge(entry,this.label.bind(this))}</span><span class="cinema-result-copy"><strong>${esc(entry.title)}</strong><small>${esc([entry.year,entry.kind==='tv'?this.label('Serie','Series'):this.label('Film','Movie'),entry.rating?`★ ${entry.rating}`:''].filter(Boolean).join(' · '))}</small><span>${esc(entry.summary)}</span></span><span class="cinema-availability cinema-availability-${entry.stage}">${esc(this.status(entry))}</span></button>`).join('')||`<p class="cinema-empty">${esc(this.label('Keine passenden Titel gefunden.','No matching titles found.'))}</p>`;
     if(this.resultsMarkup!==resultsMarkup){patchCinemaDOM(this.results,resultsMarkup);this.resultsMarkup=resultsMarkup;}
     this.results.querySelectorAll('[data-select-key]').forEach(button=>button.onclick=()=>this.openDetails(button.dataset.selectKey,button));
     this.moreButton.hidden=visible.length<=this.localLimit && this.searchPage>=this.totalPages;
@@ -556,7 +556,48 @@ export class CinemaLibraryView extends MediaLibraryView {
     return document.scrollingElement;
   }
 
+  stopPosterLoading() {
+    this.railObserver?.disconnect();
+    this.railObserver=null;
+    this.posterObservers?.forEach(observer=>observer.disconnect());
+    this.posterObservers?.clear();
+  }
+
+  watchPosterRails() {
+    this.stopPosterLoading();
+    if(!window.IntersectionObserver || navigator.connection?.saveData)return;
+    // A rail clips its children horizontally. Observe the rail in the page
+    // first so offscreen rows don't all start fetching at once.
+    const observers=this.posterObservers=new Map();
+    const rows=this.railObserver=new IntersectionObserver(changes=>{
+      if(this.railObserver!==rows)return;
+      for(const {target:rail,isIntersecting} of changes){
+        if(!isIntersecting){
+          observers.get(rail)?.disconnect();
+          observers.delete(rail);
+          continue;
+        }
+        // Phones show fewer than three posters at once, desktops up to six.
+        const ahead=matchMedia('(max-width: 700px)').matches?'300%':'200%';
+        const posters=new IntersectionObserver(items=>{
+          if(observers.get(rail)!==posters)return;
+          for(const {target:img,isIntersecting:near} of items){
+            if(!near)continue;
+            posters.unobserve(img);
+            if(!img.complete)img.loading='eager';
+          }
+        },{root:rail,rootMargin:'0px '+ahead+' 0px 0px'});
+        observers.set(rail,posters);
+        rail.querySelectorAll('.cinema-poster-art img').forEach(img=>{
+          if(!img.complete)posters.observe(img);
+        });
+      }
+    },{rootMargin:'120px 0px'});
+    this.home.querySelectorAll('.cinema-rail').forEach(rail=>rows.observe(rail));
+  }
+
   bindImages(root) {
+    if(root===this.home)this.watchPosterRails();
     this.artworkTimers ||= new Set();
     root.querySelectorAll('img').forEach(img=>{
       img.onerror=null;
@@ -577,5 +618,5 @@ export class CinemaLibraryView extends MediaLibraryView {
       img.addEventListener('error',()=>{img._artFailed=true;img.hidden=true;scheduleRetry();});
     });
   }
-  destroy() {clearInterval(this.playbackTimer);this.closeTrailer(true);this.alive=false;for(const timer of this.artworkTimers||[])clearTimeout(timer);this.artworkTimers?.clear();++this.discoveryVersion;++this.collectionVersion;if(this.playerDialog){this.playerDialog.close();this.playerDialog.remove();this.playerDialog=null;}super.destroy();this.card.classList.remove('mediarr-cinema');}
+  destroy() {this.stopPosterLoading();clearInterval(this.playbackTimer);this.closeTrailer(true);this.alive=false;for(const timer of this.artworkTimers||[])clearTimeout(timer);this.artworkTimers?.clear();++this.discoveryVersion;++this.collectionVersion;if(this.playerDialog){this.playerDialog.close();this.playerDialog.remove();this.playerDialog=null;}super.destroy();this.card.classList.remove('mediarr-cinema');}
 }

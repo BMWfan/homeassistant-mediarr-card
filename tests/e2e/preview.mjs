@@ -196,6 +196,61 @@ try {
   assert.equal(await opened(),'0');
   await second.press('Enter');
   assert.equal(await opened(),'1');
+  // Delayed local poster responses, including the library image URL shape.
+  const posterRequests=[];
+  await page.route('https://preview.invalid/api/mediarr/library_image/**',async route=>{
+    posterRequests.push(new URL(route.request().url()).pathname);
+    await new Promise(resolve=>setTimeout(resolve,300));
+    await route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="150"/>'});
+  });
+  for(const [width,ahead] of [[390,10],[1440,17]]){
+    await page.setViewportSize({width,height:820});
+    await page.evaluate(async width=>{
+      const {CinemaLibraryView}=await import('/cinema-library.js');
+      const home=document.querySelector('main').shadowRoot.querySelector('.cinema-home');
+      const entries=Array.from({length:60},(_,i)=>({key:String(i),title:'Title '+i,item:{},stage:'ready',refs:[],ids:{},
+        poster:'/api/mediarr/library_image/rail'+width+'/'+i}));
+      const view=Object.assign(Object.create(CinemaLibraryView.prototype),{home,entries,railLimits:{},card:{},label:(_,en)=>en});
+      home.innerHTML=view.rail('library',entries)+'<div style="height:6000px"></div>'+view.rail('trending',entries.map(e=>({...e,poster:e.poster+'-far'})));
+      home.view=view;
+      window.scrollTo(0,0);
+      view.bindImages(home);
+    },width);
+    await page.waitForFunction(i=>document.querySelector('main').shadowRoot.querySelector('.cinema-rail').querySelectorAll('img')[i].naturalWidth>0,ahead,{timeout:3500});
+    assert.ok(!posterRequests.some(path=>path.endsWith('-far')||path.endsWith('/23')));
+    await home.locator('.cinema-rail').first().evaluate(el=>{el.scrollLeft=el.scrollWidth;});
+    await page.waitForFunction(()=>document.querySelector('main').shadowRoot.querySelector('.cinema-rail').querySelectorAll('img')[23].naturalWidth>0,null,{timeout:3500});
+    await home.evaluate(el=>{
+      el.view.stopPosterLoading();
+      Object.defineProperty(navigator.connection,'saveData',{value:true,configurable:true});
+      el.view.bindImages(el);
+      delete navigator.connection.saveData;
+      if(el.view.railObserver || el.view.posterObservers.size)throw Error('unexpected poster preloading');
+      el.replaceChildren();
+    });
+    posterRequests.length=0;
+  }
+  await home.evaluate(el=>{
+    const view=el.view;
+    el.innerHTML='<span class="mediarr-search-status"></span><div class="library-results"></div>';
+    Object.assign(view,{input:{value:'Title'},catalog:[],shell:el,results:el.querySelector('.library-results'),
+      searchStatus:{},moreButton:{},localLimit:60});
+    for(const entry of view.entries){
+      entry.poster='/api/mediarr/library_image/results/'+entry.key;
+      entry.banner=entry.poster+'/art';
+    }
+    view.renderSearch();
+  });
+  const resultImages=home.locator('.cinema-result-poster img');
+  assert.equal(await resultImages.count(),60);
+  await page.waitForFunction(()=>document.querySelector('main').shadowRoot.querySelector('.cinema-result-poster img').naturalWidth>0,null,{timeout:3500});
+  assert.equal(await resultImages.first().getAttribute('fetchpriority'),'high');
+  assert.ok(posterRequests.length>0 && posterRequests.length<60);
+  assert.ok(!posterRequests.some(path=>path.endsWith('/art')));
+  await home.evaluate(el=>{el.view.input.value='Title 59';el.view.renderSearch();});
+  assert.equal(await resultImages.count(),1);
+  await page.waitForFunction(()=>document.querySelector('main').shadowRoot.querySelector('.cinema-result-poster img').naturalWidth>0,null,{timeout:3500});
+  assert.ok(posterRequests.some(path=>path.endsWith('/results/59')));
   assert.deepEqual(errors,[]);
   console.log('PASS: direct navigation, no SDK, responsive modal, fullscreen, focus, dismissal, delayed load and preview recovery');
 } finally {await browser.close();}
