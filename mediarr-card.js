@@ -1261,6 +1261,7 @@ class CinemaLibraryView extends MediaLibraryView {
     // Give the first library page priority without waiting out a slow backend.
     const state=this.card._fullLibraryState;
     if(!state.groups && !state.loaded && !state.error && !this.detailKey){
+      this.waitingForArtwork=true;
       this.initialArtworkTimer=setTimeout(()=>{
         this.initialArtworkTimer=null;
         if(this.alive && this.card.isConnected)this.render();
@@ -1388,8 +1389,12 @@ class CinemaLibraryView extends MediaLibraryView {
     return entries.sort((a,b)=>order.get(entryIdentity(a))-order.get(entryIdentity(b)));
   }
 
+  provisionalArtwork(entry) {
+    return this.waitingForArtwork && entry?.refs.some(ref=>['plex','radarr','sonarr'].includes(ref.provider));
+  }
+
   poster(entry) {
-    return `<button class="cinema-poster" type="button" data-select-key="${esc(entry.key)}" aria-label="${esc(entry.title)}"><span class="cinema-poster-art">${entry.poster?`<img src="${esc(entry.poster)}" alt="" loading="lazy">`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}<span class="cinema-poster-status cinema-status-${entry.stage}" title="${esc(this.status(entry))}">${entry.stage==='ready'?'✓':entry.stage==='waiting'?'◷':'+'}</span>${downloadBadge(entry,this.label.bind(this))}</span><strong>${esc(entry.title)}</strong><small>${esc(entry.year||this.label(entry.kind==='tv'?'Serie':'Film',entry.kind==='tv'?'Series':'Movie'))}</small>${entry.stage==='ready'&&entry.kind==='tv'?`<span class="cinema-episode-status">${esc(seriesEpisodeLabel(entry,this.label.bind(this)))}</span>`:''}</button>`;
+    return `<button class="cinema-poster" type="button" data-select-key="${esc(entry.key)}" aria-label="${esc(entry.title)}"><span class="cinema-poster-art">${entry.poster&&!this.provisionalArtwork(entry)?`<img src="${esc(entry.poster)}" alt="" loading="lazy">`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}<span class="cinema-poster-status cinema-status-${entry.stage}" title="${esc(this.status(entry))}">${entry.stage==='ready'?'✓':entry.stage==='waiting'?'◷':'+'}</span>${downloadBadge(entry,this.label.bind(this))}</span><strong>${esc(entry.title)}</strong><small>${esc(entry.year||this.label(entry.kind==='tv'?'Serie':'Film',entry.kind==='tv'?'Series':'Movie'))}</small>${entry.stage==='ready'&&entry.kind==='tv'?`<span class="cinema-episode-status">${esc(seriesEpisodeLabel(entry,this.label.bind(this)))}</span>`:''}</button>`;
   }
 
   rail(name,entries,empty='') {
@@ -1407,7 +1412,10 @@ class CinemaLibraryView extends MediaLibraryView {
     const activeButton=this.home.querySelector('button:focus');
     const activeKey=activeButton?.dataset.selectKey;
     const state=this.card._fullLibraryState;
-    if(this.initialArtworkTimer && (state.groups || state.loaded || state.error || this.detailKey || this.input.value.trim())){
+    // After 600 ms the controls become usable, but keep provisional sensor
+    // art out of the home rails until the library responds or fails.
+    if(this.waitingForArtwork && (state.groups || state.loaded || state.error))this.waitingForArtwork=false;
+    if(this.initialArtworkTimer && (!this.waitingForArtwork || this.detailKey || this.input.value.trim())){
       clearTimeout(this.initialArtworkTimer);
       this.initialArtworkTimer=null;
     }
@@ -1468,14 +1476,14 @@ class CinemaLibraryView extends MediaLibraryView {
     const artwork=[];
     const longest=Math.max(...rails.map(rail=>rail.length));
     for(let i=0;i<longest;i++)for(const rail of rails)if(rail[i])artwork.push(rail[i]);
-    retainMediaBackdrops(this.card,'cinema',artwork);
+    retainMediaBackdrops(this.card,'cinema',artwork.filter(entry=>!this.provisionalArtwork(entry)));
     const options=[['recent',this.label('Zuletzt hinzugefügt','Recently added')],['unwatched',this.label('Noch nicht gesehen','Unwatched')],['started',this.label('Angefangen','Started')]];
     const homeMarkup=`${hero?this.heroMarkup(hero):`<section class="cinema-hero cinema-hero-empty"><div class="cinema-hero-copy"><h1>${esc(this.label('Dein nächster Filmabend','Your next movie night'))}</h1><p>${esc(this.label('Durchsuche Filme und Serien oder lade deine Plex-Mediathek.','Search movies and series or load your Plex library.'))}</p><button type="button" class="cinema-reload">${esc(this.label('Mediathek laden','Load library'))}</button></div></section>`}
       <section class="cinema-library-section"><div class="cinema-section-heading"><h2>${esc(this.label('Aus deiner Mediathek','From your library'))}</h2><div class="cinema-filters"><label><span class="sr-only">${esc(this.label('Auswahl','Selection'))}</span><select class="cinema-selection">${options.map(([key,title])=>`<option value="${key}" ${this.selection===key?'selected':''}>${esc(title)}</option>`).join('')}${this.collections.length?`<optgroup label="Plex">${this.collections.map(c=>`<option value="collection:${esc(c.id)}" ${this.selection==='collection:'+c.id?'selected':''}>${esc(c.title)}</option>`).join('')}</optgroup>`:''}</select></label><label><span class="sr-only">${esc(this.label('Medientyp','Media type'))}</span><select class="cinema-kind">${[['all',this.label('Filme & Serien','Movies & series')],['movie',this.label('Filme','Movies')],['tv',this.label('Serien','Series')]].map(([key,title])=>`<option value="${key}" ${this.kind===key?'selected':''}>${esc(title)}</option>`).join('')}</select></label><label><span class="sr-only">Genre</span><select class="cinema-genre"><option value="">Genre</option>${genres.map(g=>`<option value="${esc(g)}" ${this.genre===g?'selected':''}>${esc(g)}</option>`).join('')}</select></label><label class="cinema-unseen"><input type="checkbox" ${this.unseen||this.selection==='unwatched'?'checked':''} ${this.selection==='unwatched'?'disabled':''}>${esc(this.label('Ungesehen','Unwatched'))}</label></div></div>${this.selection.startsWith('collection:')&&this.collectionLoading?`<p role="status">${esc(this.label('Sammlung wird geladen …','Loading collection …'))}</p>`:this.selection.startsWith('collection:')&&this.collectionError?`<p role="status">${esc(this.label('Plex-Sammlung nicht erreichbar.','Plex collection unavailable.'))}</p>`:''}${this.rail('library',own)}</section>
       <div class="cinema-discovery"><section><div class="cinema-section-heading"><h2>Trending</h2><label><span class="sr-only">${esc(this.label('Zeitraum','Period'))}</span><select class="cinema-period"><option value="week" ${this.period==='week'?'selected':''}>${esc(this.label('Diese Woche','This week'))}</option><option value="day" ${this.period==='day'?'selected':''}>${esc(this.label('Heute','Today'))}</option></select></label></div>${this.rail('trending',trending,this.discoveryLoading?this.label('Trending wird geladen …','Loading trending …'):this.label('Trending momentan nicht verfügbar.','Trending is currently unavailable.'))}</section><section><div class="cinema-section-heading"><h2>${esc(this.label('Für deinen Geschmack','Picked for you'))}</h2><button type="button" class="cinema-account-settings">${esc(this.discovery.account.connected?'TMDB ✓':this.label('TMDB-Konto','TMDB account'))}</button></div>${personal.length?this.rail('personal',personal):this.accountMarkup()}</section></div>
-      <section class="cinema-upcoming"><div class="cinema-section-heading"><h2>${esc(this.label('Demnächst','Coming soon'))}</h2><label><span class="sr-only">${esc(this.label('Kommende Titel','Upcoming titles'))}</span><select class="cinema-upcoming-mode"><option value="tracked" ${this.upcomingMode==='tracked'?'selected':''}>${esc(this.label('Deine vorgemerkten Titel','Your tracked titles'))}</option><option value="all" ${this.upcomingMode==='all'?'selected':''}>${esc(this.label('Kommende Veröffentlichungen','Upcoming releases'))}</option></select></label></div><div class="cinema-upcoming-rail">${upcoming.slice(0,12).map(entry=>`<button type="button" class="cinema-upcoming-card" data-select-key="${esc(entry.key)}"><span>${entry.banner||entry.poster?`<img src="${esc(entry.banner||entry.poster)}" alt="" loading="lazy">`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}</span><strong>${esc(entry.title)}</strong><small>${esc(this.releaseLabel(entry))}</small></button>`).join('')||`<p class="cinema-empty">${esc(this.label('Keine kommenden Titel in dieser Auswahl.','No upcoming titles in this selection.'))}</p>`}</div></section>
-      <section class="cinema-downloads"><div class="cinema-section-heading"><h2>${esc(this.label('Wird gerade geladen','Downloading'))}</h2><button type="button" class="cinema-reload">${esc(this.label('Aktualisieren','Refresh'))}</button></div><div class="cinema-download-grid">${downloads.map(entry=>`<button class="cinema-download-item" type="button" data-select-key="${esc(entry.key)}">${entry.poster?`<img src="${esc(entry.poster)}" alt="" loading="lazy">`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}<span><strong>${esc(entry.title)}</strong>${downloadBadge(entry,this.label.bind(this))}</span></button>`).join('')||`<p class="cinema-empty">${esc(this.label('Gerade keine aktiven Downloads.','No active downloads.'))}</p>`}</div></section>`;
-    const signature=homeMarkup+JSON.stringify([hero?.key,mediaBackdropImages(hero),hero?.poster]);
+      <section class="cinema-upcoming"><div class="cinema-section-heading"><h2>${esc(this.label('Demnächst','Coming soon'))}</h2><label><span class="sr-only">${esc(this.label('Kommende Titel','Upcoming titles'))}</span><select class="cinema-upcoming-mode"><option value="tracked" ${this.upcomingMode==='tracked'?'selected':''}>${esc(this.label('Deine vorgemerkten Titel','Your tracked titles'))}</option><option value="all" ${this.upcomingMode==='all'?'selected':''}>${esc(this.label('Kommende Veröffentlichungen','Upcoming releases'))}</option></select></label></div><div class="cinema-upcoming-rail">${upcoming.slice(0,12).map(entry=>`<button type="button" class="cinema-upcoming-card" data-select-key="${esc(entry.key)}"><span>${(entry.banner||entry.poster)&&!this.provisionalArtwork(entry)?`<img src="${esc(entry.banner||entry.poster)}" alt="" loading="lazy">`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}</span><strong>${esc(entry.title)}</strong><small>${esc(this.releaseLabel(entry))}</small></button>`).join('')||`<p class="cinema-empty">${esc(this.label('Keine kommenden Titel in dieser Auswahl.','No upcoming titles in this selection.'))}</p>`}</div></section>
+      <section class="cinema-downloads"><div class="cinema-section-heading"><h2>${esc(this.label('Wird gerade geladen','Downloading'))}</h2><button type="button" class="cinema-reload">${esc(this.label('Aktualisieren','Refresh'))}</button></div><div class="cinema-download-grid">${downloads.map(entry=>`<button class="cinema-download-item" type="button" data-select-key="${esc(entry.key)}">${entry.poster&&!this.provisionalArtwork(entry)?`<img src="${esc(entry.poster)}" alt="" loading="lazy">`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}<span><strong>${esc(entry.title)}</strong>${downloadBadge(entry,this.label.bind(this))}</span></button>`).join('')||`<p class="cinema-empty">${esc(this.label('Gerade keine aktiven Downloads.','No active downloads.'))}</p>`}</div></section>`;
+    const signature=homeMarkup+JSON.stringify([this.waitingForArtwork,hero?.key,mediaBackdropImages(hero),hero?.poster]);
     this.checkArtworkMetadata([hero,...artwork.slice(0,84)]);
     if(this.homeSignature===signature)return;
     if(!hero)setMediaBackdrop(this.home.querySelector('.cinema-hero-backdrop'),null,this.card);
@@ -1486,7 +1494,7 @@ class CinemaLibraryView extends MediaLibraryView {
     this.bindImages(this.home);
     // Manager lists may have IDs but no cover; enrich only a bounded visible set.
     for(const entry of upcoming.slice(0,12).filter(entry=>!entry.poster))void this.loadMetadata(entry);
-    setMediaBackdrop(this.home.querySelector('.cinema-hero-backdrop'),hero,this.card,this.preparedPreview);
+    setMediaBackdrop(this.home.querySelector('.cinema-hero-backdrop'),this.provisionalArtwork(hero)?null:hero,this.card,this.preparedPreview);
     this.preparedPreview=undefined;
     if(hero && (!hero.banner || hero.banner===hero.poster || hero.item.trailer===undefined))void this.loadMetadata(hero);
   }
@@ -1531,6 +1539,11 @@ class CinemaLibraryView extends MediaLibraryView {
       if(event.pointerType==='touch')return;
       this.selectTouchPoster(null);
       if(key===this.heroKey)return;
+      if(this.provisionalArtwork(this.entries.find(item=>item.key===key))){
+        this.heroKey=key;
+        this.render();
+        return;
+      }
       this.previewPoster=poster;
       prioritizeMediaBanner(this.card,this.entries.find(item=>item.key===key));
       const current=()=>this.previewPoster===poster && poster.isConnected && !this.home.hidden && !this.detailKey && !this.input.value.trim();
@@ -1851,13 +1864,29 @@ const cinemaStyles = `
   .cinema-hero-backdrop { position:absolute; inset:0; z-index:-1; background-position:70% 28%; background-size:cover; }
   .cinema-hero-backdrop::before { content:''; position:absolute; inset:0; opacity:0; background-image:var(--previous-banner,none); background-size:inherit; background-position:inherit; pointer-events:none; }
   .cinema-hero-backdrop::after { content:''; position:absolute; inset:0; background:linear-gradient(90deg,#090d12 0%,#090d12d9 23%,#090d1270 48%,transparent 80%),linear-gradient(0deg,#090d12 0%,#090d1240 35%,transparent 75%); }
-  .cinema-hero-copy { padding:44px 40px 58px; width:min(54%,650px); box-sizing:border-box; }
-  .cinema-hero h1 { font-size:clamp(2rem,3.6vw,3.6rem); letter-spacing:.04em; line-height:1.15; margin:0 0 14px; text-wrap:balance; text-shadow:0 3px 24px #000; }
-  .cinema-hero-meta { color:#bfcbd5; font-size:.85rem; line-height:1.6; margin:0 0 14px; }
+  /* Reserve the same two-line title and synopsis slots for every preview.
+     Short titles sit on the lower baseline, keeping the metadata close. */
+  .cinema-hero-copy {
+    --title-size:clamp(2rem,3.35vw,3.25rem);
+    display:grid; grid-template-columns:minmax(0,1fr);
+    grid-template-rows:calc(var(--title-size) * 2.3) auto auto auto auto;
+    container-type:inline-size; box-sizing:border-box; width:min(60%,720px);
+    padding:32px 40px 42px;
+  }
+  .cinema-hero h1 {
+    align-self:end; font-size:var(--title-size); letter-spacing:.015em; line-height:1.15;
+    margin:0; text-wrap:balance; overflow-wrap:anywhere; text-shadow:0 3px 24px #000;
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
+  }
+  .cinema-hero-meta { color:#bfcbd5; font-size:.85rem; line-height:1.6; min-height:1lh; margin:10px 0 12px; }
+  .cinema-hero-meta, .cinema-hero .cinema-availability {
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .cinema-hero .cinema-availability { justify-self:start; max-width:100%; box-sizing:border-box; }
   .cinema-availability { display:inline-block; padding:5px 9px; border:1px solid #597283; border-radius:7px; color:#bfd5e5; font-size:.75rem; line-height:1.4; }
   .cinema-availability-ready { border-color:#3e8159; color:#a5e9b8; background:#14371e80; }
   .cinema-availability-waiting { border-color:#877443; color:#eed89b; background:#30281380; }
-  .cinema-hero-synopsis { margin:16px 0 22px; font-size:.95rem; line-height:1.6; color:#e0e5eb; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+  .cinema-hero-synopsis { min-height:3lh; overflow-wrap:anywhere; margin:14px 0 18px; font-size:.95rem; line-height:1.6; color:#e0e5eb; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
   .cinema-hero-actions { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
   .mediarr-cinema button { font-family:inherit; cursor:pointer; }
   .cinema-hero-actions button, .cinema-account button, .cinema-account a, .cinema-reload { padding:9px 18px; color:#f0f4f8; border:1px solid #798a99; border-radius:7px; background:#111920a0; font-size:.85rem; }
@@ -2031,6 +2060,17 @@ const cinemaStyles = `
   .mediarr-cinema .library-actions > .library-trailer { margin:0; }
   .library-trailer, .cinema-hero-actions > button, .library-actions > button { gap:8px; }
   .library-actions ha-icon, .cinema-hero-actions ha-icon { --mdc-icon-size:20px; flex-shrink:0; }
+  @container (max-width:24rem) {
+    .cinema-hero-actions { gap:6px; }
+    .mediarr-cinema .cinema-hero-actions > button { padding-inline:8px; gap:4px; font-size:.84rem; }
+  }
+  @container (max-width:19rem) {
+    .cinema-hero-actions ha-icon { display:none; }
+  }
+  @container (max-width:16rem) {
+    .cinema-hero-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(2,minmax(42px,auto)); }
+    .cinema-hero-actions button { overflow-wrap:anywhere; }
+  }
   @media (max-width:1050px) {
     .cinema-section-heading { align-items:flex-start; }
     .cinema-filters { margin-left:0; }
@@ -2050,12 +2090,11 @@ const cinemaStyles = `
     .cinema-search-label > ha-icon { display:none; }
     .cinema-download-shortcut { padding:4px; }
     .cinema-hero { min-height:390px; align-items:flex-end; }
-    .cinema-hero-copy { width:100%; padding:160px 18px 30px; }
+    .cinema-hero-copy { --title-size:clamp(1.55rem,7vw,2rem); width:100%; padding:132px 18px 28px; }
     .cinema-hero-backdrop { background-position:65% top; }
     .cinema-hero-backdrop::after { background:linear-gradient(0deg,#090d12 0%,#090d12eb 30%,#090d1260 70%,#090d1220); }
-    .cinema-hero h1 { font-size:2rem; }
     .cinema-hero-meta { font-size:.75rem; }
-    .cinema-hero-synopsis { font-size:.85rem; -webkit-line-clamp:2; }
+    .cinema-hero-synopsis { min-height:2lh; font-size:.85rem; -webkit-line-clamp:2; }
     .cinema-home > section:not(.cinema-hero),.cinema-discovery { margin:20px 14px 28px; }
     .cinema-filters { gap:7px; }
     .mediarr-cinema select { font-size:.72rem; max-width:180px; padding:6px 7px; }

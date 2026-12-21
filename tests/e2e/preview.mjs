@@ -293,6 +293,7 @@ try {
     const failed=await start().finish(true);
     const slow=start();
     await new Promise(resolve=>setTimeout(resolve,750));
+    const slowTitle=slow.card.querySelector('.cinema-poster strong')?.textContent;
     const fallback=slow.cover();
     const recovered=await slow.finish();
     const searching=start();
@@ -300,11 +301,61 @@ try {
     searching.view.render();
     const searchable=!!searching.card.querySelector('.cinema-search-result');
     await searching.finish();
-    return {before,during,after,cached,failed,fallback,recovered,searchable};
+    return {before,during,after,cached,failed,slowTitle,fallback,recovered,searchable};
   });
   assert.deepEqual(firstPaint,{before:undefined,during:undefined,after:'/library-de.svg',
-    cached:'/library-de.svg',failed:'/sensor-en.svg',fallback:'/sensor-en.svg',
+    cached:'/library-de.svg',failed:'/sensor-en.svg',slowTitle:'Orbit',fallback:undefined,
     recovered:'/library-de.svg',searchable:true});
+  // Drive the real hero and poster handlers with different text and action counts.
+  await page.evaluate(async()=>{
+    const {CinemaLibraryView}=await import('/cinema-library.js');
+    const {cinemaStyles}=await import('/cinema-styles.js');
+    const root=document.querySelector('main').shadowRoot;
+    root.innerHTML='<style>'+cinemaStyles+'</style><div class="mediarr-cinema"><div class="cinema-home"></div></div>';
+    const home=root.querySelector('.cinema-home');
+    const entries=['Orbit','Die unglaubliche Reise durch die vergessenen Welten am Ende des Universums','X'.repeat(160)].map((title,i)=>({
+      title,key:String(i),year:'2026',stage:'ready',kind:'movie',watched:false,
+      summary:i?'Zwischen Welten und Sternen. '.repeat(24):'Ein kurzer Film.',
+      refs:i?[{provider:'plex',item:{library_key:'movie'}}]:[],
+      item:i?{runtime:145,genres:['Science Fiction','Dokumentation'],trailer:{url:'/test'}}:{}
+    }));
+    const view=Object.assign(Object.create(CinemaLibraryView.prototype),{
+      home,entries,heroKey:'0',card:{_hass:{}},input:{value:''},railLimits:{},label:de=>de,
+      playbackPlayers:[],render(){home.querySelector('.cinema-hero').outerHTML=this.heroMarkup(entries[this.heroKey]);}
+    });
+    home.innerHTML=view.heroMarkup(entries[0])+view.rail('library',entries);
+    view.bindPosters();
+  });
+  const measure=()=>home.evaluate(el=>{
+    const rect=selector=>el.querySelector(selector).getBoundingClientRect();
+    const actions=rect('.cinema-hero-actions');
+    const railTop=rect('.cinema-rail').top;
+    return {railTop,actionsTop:actions.top,fit:actions.bottom<=railTop &&
+      [...el.querySelectorAll('.cinema-hero-actions button')].every(button=>{
+        const b=button.getBoundingClientRect();
+        return b.right<=innerWidth && b.bottom<=railTop && button.scrollWidth<=button.clientWidth+1;
+      })};
+  });
+  for(const width of [1440,1024,720,390,320]){
+    await page.setViewportSize({width,height:950});
+    const positions=[];
+    for(const i of [0,1,2]){
+      const poster=home.locator('.cinema-poster').nth(i);
+      if(width<=390)await poster.tap();
+      else if(width===720)await poster.focus();
+      else await poster.hover();
+      await page.waitForFunction(i=>{
+        const home=document.querySelector('main').shadowRoot.querySelector('.cinema-home');
+        return home.querySelector('h1').textContent===home.querySelectorAll('.cinema-poster strong')[i].textContent;
+      },i,{timeout:2000});
+      positions.push(await measure());
+    }
+    for(const pos of positions){
+      assert.ok(pos.fit,'all controls reachable at '+width);
+      assert.ok(Math.abs(pos.railTop-positions[0].railTop)<1,'stable rail at '+width);
+      assert.ok(Math.abs(pos.actionsTop-positions[0].actionsTop)<1,'stable controls at '+width);
+    }
+  }
   assert.deepEqual(errors,[]);
-  console.log('PASS: direct navigation, no SDK, responsive modal, fullscreen, focus, dismissal, delayed load and preview recovery');
+  console.log('PASS: direct navigation, no SDK, responsive modal, fullscreen, focus, dismissal, delayed load, preview recovery, first artwork and stationary poster rails');
 } finally {await browser.close();}
