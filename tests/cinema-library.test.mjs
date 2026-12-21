@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {curatedCinemaEntries} from '../cinema-library.js';
+import {CinemaLibraryView,curatedCinemaEntries} from '../cinema-library.js';
 import {seriesEpisodeLabel} from '../media-library.js';
 const entry=(key,extra={})=>({key,title:key,stage:'ready',kind:'movie',watched:false,item:{added:1,genres:['Thriller']},refs:[{provider:'plex',item:{}}],...extra});
 test('unwatched series depend on episodes after current progress, not old season gaps',()=>{
@@ -29,4 +29,67 @@ test('started and Plex smart collection filters use source state and stable memb
  const entries=[entry('started',{item:{in_progress:true}}),entry('collection',{refs:[{item:{library_key:'0:42'}}]}),entry('other-server',{refs:[{item:{library_key:'1:42'}}]})];
  assert.deepEqual(curatedCinemaEntries(entries,{selection:'started'}).map(e=>e.key),['started']);
  assert.deepEqual(curatedCinemaEntries(entries,{selection:'collection:0:7',collectionKeys:['0:42']}).map(e=>e.key),['collection']);
+});
+
+test('unrelated HA updates keep library rows while playback and changed artwork stay live',()=>{
+  const plex=poster=>({state:'1',attributes:{data:[{title:'Orbit',media_type:'movie',poster}]}});
+  const card={config:{plex_entity:'p'},_hass:{states:{p:plex('/first')}}};
+  const view=new CinemaLibraryView(card);
+  let playback=0,renders=0;
+  view.renderPlayback=()=>playback++;
+  view.render=()=>renders++;
+  view.refresh();
+  const first=view.entries;
+  const update=()=>view.refresh({hassUpdate:true});
+  card._hass={...card._hass,states:{...card._hass.states,light:{state:'on'}}};
+  update();
+  assert.equal(view.entries,first);
+  card._hass.states.p=plex('/second');
+  update();
+  assert.equal(view.entries[0].poster,'/second');
+  const second=view.entries;
+  card._hass.user={id:'next'};
+  update();
+  assert.notEqual(view.entries,second);
+  card._hass.states.p={state:'unavailable'};
+  update();
+  assert.equal(view.entries.length,0);
+  assert.equal(playback,5);
+  assert.equal(renders,5);
+});
+
+test('reuse a sensor image only for the same Plex item, artwork type and image revision',()=>{
+  const base='/local/mediarr/cache/plex_1234567890abcdef_42_';
+  const poster=base+'poster_0123456789abcdef.jpg';
+  const banner=base+'backdrop_fedcba9876543210.jpg';
+  const movie={title:'Orbit',media_type:'movie',year:2025};
+  const item={...movie,library_key:'0:42',poster:'/api/mediarr/library_image/0/42?v=0123456789abcdef&scope=test',
+    banner:'/api/mediarr/library_image/0/42/art?v=fedcba9876543210&scope=test'};
+  const sensor={...movie,plex_id:'42',poster,banner};
+  const card={config:{plex_entity:'p'},_hass:{states:{p:{state:'1',attributes:{data:[sensor]}}}},
+    _fullLibraryState:{groups:{plex:[item]},loaded:true}};
+  const view=new CinemaLibraryView(card);
+  view.render=view.renderPlayback=()=>{};
+  view.refresh();
+  assert.equal(view.entries[0].poster,poster);
+  assert.equal(view.entries[0].banner,banner);
+  assert.equal(view.localArtwork.get(poster),item.poster);
+  assert.equal(view.localArtwork.get(banner),item.banner);
+  const wrongId=poster.replace('_42_','_99_');
+  sensor.poster=wrongId;
+  view.refresh();
+  assert.equal(view.entries[0].poster,item.poster);
+  assert.equal(view.localArtwork.has(wrongId),false);
+  sensor.poster=poster;
+  const old=item.poster;
+  item.poster=old.replace('0123456789abcdef','0000000000000000');
+  view.refresh();
+  assert.equal(view.entries[0].poster,item.poster);
+  assert.equal(view.entries[0].banner,banner);
+  item.poster=old;
+  sensor.plex_id='100';
+  view.refresh();
+  assert.equal(view.entries[0].poster,item.poster);
+  assert.equal(view.entries[0].banner,item.banner);
+  assert.equal(view.localArtwork.size,0);
 });

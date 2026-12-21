@@ -210,7 +210,7 @@ try {
       const {CinemaLibraryView}=await import('/cinema-library.js');
       const home=document.querySelector('main').shadowRoot.querySelector('.cinema-home');
       const entries=Array.from({length:60},(_,i)=>({key:String(i),title:'Title '+i,item:{},stage:'ready',refs:[],ids:{},
-        poster:'/api/mediarr/library_image/rail'+width+'/'+i}));
+        poster:'/api/mediarr/library_image/rail'+width+'/'+i,banner:'/api/mediarr/library_image/rail'+width+'/'+i+'/art'}));
       const view=Object.assign(Object.create(CinemaLibraryView.prototype),{home,entries,railLimits:{},card:{},label:(_,en)=>en});
       home.innerHTML=view.rail('library',entries)+'<div style="height:6000px"></div>'+view.rail('trending',entries.map(e=>({...e,poster:e.poster+'-far'})));
       home.view=view;
@@ -219,6 +219,8 @@ try {
     },width);
     await page.waitForFunction(i=>document.querySelector('main').shadowRoot.querySelector('.cinema-rail').querySelectorAll('img')[i].naturalWidth>0,ahead,{timeout:3500});
     assert.ok(!posterRequests.some(path=>path.endsWith('-far')||path.endsWith('/23')||path.endsWith('/24')));
+    assert.ok(posterRequests.some(path=>path.endsWith('/0/art')));
+    assert.ok(!posterRequests.some(path=>path.endsWith('/10/art')||path.endsWith('/23/art')),'offscreen banners remain idle');
     await home.locator('.cinema-rail').first().evaluate(el=>{el.scrollLeft=el.scrollWidth;});
     await page.waitForFunction(()=>document.querySelector('main').shadowRoot.querySelector('.cinema-rail').querySelectorAll('img')[23].naturalWidth>0,null,{timeout:3500});
     await home.evaluate(el=>{
@@ -226,7 +228,7 @@ try {
       Object.defineProperty(navigator.connection,'saveData',{value:true,configurable:true});
       el.view.bindImages(el);
       delete navigator.connection.saveData;
-      if(el.view.railObserver || el.view.posterObservers.size)throw Error('unexpected poster preloading');
+      if(el.view.railObserver || el.view.bannerObserver || el.view.posterObservers.size)throw Error('unexpected poster preloading');
       el.replaceChildren();
     });
     posterRequests.length=0;
@@ -436,6 +438,41 @@ try {
       assert.equal(pos.actionsTop,positions[0].actionsTop,'stable controls at '+width);
     }
   }
+  // Feed a failing versioned poster to the real retry handler. The timing
+  // snippet must only emit measurements, even with query data in the URL.
+  const timings=await readFile(new URL('../../dev/artwork-timings.js',import.meta.url),'utf8');
+  const trace=[];
+  page.on('console',message=>{if(message.text().startsWith('[{'))trace.push(message.text());});
+  await page.route('**/local/mediarr/cache/plex_1234567890abcdef_80001_*.jpg',route=>route.fulfill({status:404}));
+  await page.addScriptTag({content:'{const setTimeout=fn=>{window.finishTrace=fn;};'+timings+'\n}'});
+  await page.evaluate(async()=>{
+    const {CinemaLibraryView}=await import('/cinema-library.js');
+    for(const type of ['poster','backdrop']){
+      const local='/local/mediarr/cache/plex_1234567890abcdef_80001_'+type+'_1111111111111111.jpg';
+      const remote='/api/mediarr/library_image/0/80001'+(type==='poster'?'':'/art')+'?v=1111111111111111&scope=private-fixture';
+      const root=document.createElement('div'),image=new Image();
+      root.append(image);
+      document.body.append(root);
+      const view=Object.assign(Object.create(CinemaLibraryView.prototype),{localArtwork:new Map([[local,remote]])});
+      view.bindImages(root);
+      image.src=local;
+      await new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error('missing image timeout')),4000);
+        image.addEventListener('load',()=>{clearTimeout(timer);resolve();},{once:true});
+      });
+      if(image.getAttribute('src')!==remote || image.hidden || !image.naturalWidth)throw Error('missing image recovery');
+      root.remove();
+    }
+  });
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await page.evaluate(()=>window.finishTrace());
+
+  assert.equal(trace.length,1);
+  assert.doesNotMatch(trace[0],/80001|private-fixture|https?:|cache\/|library_image/);
+  const rows=JSON.parse(trace[0]);
+  assert.ok(rows.some(row=>row.source==='library'&&row.type==='banner'));
+  assert.ok(rows.some(row=>row.source==='sensor'&&row.type==='cover'));
+  assert.ok(rows.some(row=>row.source==='library'&&row.type==='cover'));
   assert.deepEqual(errors,[]);
   console.log('PASS: direct navigation, no SDK, responsive modal, fullscreen, focus, dismissal, delayed load, preview recovery, first artwork and stationary poster rails');
 } finally {await browser.close();}

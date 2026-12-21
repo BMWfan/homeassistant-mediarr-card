@@ -398,6 +398,7 @@ function mediaIdentifiers(item, provider, entityKey, entityId) {
 
 function collectMediaLibrary(config, hass) {
   const groups = [];
+  const fallbackGroups = new Map();
   const aliases = new Map();
   const records = [];
   const hints = new Map();
@@ -460,11 +461,16 @@ function collectMediaLibrary(config, hass) {
       const year = mediaText(item.year);
       const fallback = year ? `${kind}:${normalized(title)}:${year}` : null;
       let group = identityKeys.map(key => aliases.get(key)).find(Boolean);
-      if (!group && fallback) group = groups.find(candidate => candidate.fallback === fallback &&
+      if (!group && fallback) group = fallbackGroups.get(fallback)?.find(candidate =>
         !Object.keys(ids).some(key => candidate.ids[key] && candidate.ids[key] !== ids[key]));
       if (!group) {
         group = {key:identityKeys[0] || fallback || `${kind}:${entityKey}:${normalized(title)}:${index}`, fallback, ids:{}, kind, title, year, item:{}, refs:[]};
         groups.push(group);
+        // Keep insertion order among conflicting IDs with the same title/year.
+        if (fallback) {
+          if (!fallbackGroups.has(fallback)) fallbackGroups.set(fallback, []);
+          fallbackGroups.get(fallback).push(group);
+        }
       }
       // A later item can bridge providers that exposed disjoint IDs earlier.
       for (const other of new Set(identityKeys.map(key => aliases.get(key)).filter(Boolean))) {
@@ -473,6 +479,10 @@ function collectMediaLibrary(config, hass) {
         Object.assign(group.ids, other.ids);
         group.item = { ...other.item, ...group.item };
         groups.splice(groups.indexOf(other), 1);
+        if (other.fallback) {
+          const bucket = fallbackGroups.get(other.fallback);
+          bucket.splice(bucket.indexOf(other), 1);
+        }
         for (const [key, target] of aliases) if (target === other) aliases.set(key, group);
       }
       Object.assign(group.ids, ids);
@@ -565,6 +575,7 @@ function reconcileMediaIdentities(entries) {
 }
 
 function mediaEntriesForCard(card, catalog = []) {
+  checkLibraryOwner(card);
   const remembered=card._catalogRequests ||= new Map();
   const config={...card.config};
   const states={...card._hass?.states};
@@ -691,6 +702,40 @@ class CompactMediaView {
   }
 }
 
+// A dashboard switch can recreate the card on the same HA connection.
+// Never render retained data until the backend confirms both revision and scope.
+const recentLibraries=new WeakMap();
+const libraryOwners=new WeakMap();
+function checkLibraryOwner(card) {
+  const state=card._fullLibraryState;
+  if(!state)return;
+  const previous=libraryOwners.get(state);
+  const connection=card._hass?.connection,user=card._hass?.user?.id;
+  if(previous && (previous.connection!==connection || previous.user!==user)){
+    Object.assign(state,{groups:null,loaded:false,complete:false,revision:null,grantsUpdated:0,updated:0,cache:null,error:null});
+    if(state.activeLoad)state.ownerChanged=true;
+    clearTimeout(recentLibraries.get(previous.connection)?.timer);
+    recentLibraries.delete(previous.connection);
+  }
+  if(!previous || previous.connection!==connection || previous.user!==user){
+    libraryOwners.set(state,{connection,user});
+  }
+}
+const revisitMs=120000;
+function rememberLibrary(hass,state) {
+  const connection=hass?.connection,user=hass?.user?.id;
+  if(!connection || typeof connection!=='object' || !user || !state.loaded || state.error || !state.complete ||
+     !state.cache?.scope_id || !state.revision || !state.groups || !state.grantsUpdated)return;
+  const {groups,revision,grantsUpdated}=state;
+  if(Object.values(groups).reduce((n,rows)=>n+rows.length,0)>20000)return;
+  const remaining=revisitMs-(Date.now()-grantsUpdated);
+  if(remaining<=0 || remaining>revisitMs)return;
+  clearTimeout(recentLibraries.get(connection)?.timer);
+  const timer=setTimeout(()=>recentLibraries.delete(connection),remaining);
+  timer.unref?.();
+  recentLibraries.set(connection,{user,groups,revision,grantsUpdated,scope:state.cache.scope_id,timer});
+}
+
 class MediaLibraryView {
   constructor(card) {
     this.card = card;
@@ -813,9 +858,10 @@ class MediaLibraryView {
   }
 
   loadLibrary(refresh=false, revalidate=false) {
+    checkLibraryOwner(this.card);
     const state=this.card._fullLibraryState;
     if(state.activeLoad){
-      if(refresh && !state.forcing){
+      if(state.ownerChanged || (refresh && !state.forcing)){
         state.queuedRefresh ||= state.activeLoad.then(()=>{
           state.queuedRefresh=null;
           if(this.card.isConnected)return (this.card._libraryView||this).loadLibrary(true);
@@ -825,6 +871,7 @@ class MediaLibraryView {
       return state.activeLoad;
     }
     if(state.loaded&&!refresh&&!revalidate)return Promise.resolve();
+    state.ownerChanged=false;
     state.forcing=refresh;
     state.activeLoad=this.fetchLibraryPages(refresh).finally(()=>{state.activeLoad=null;state.forcing=false;});
     return state.activeLoad;
@@ -832,15 +879,38 @@ class MediaLibraryView {
 
   async fetchLibraryPages(refresh) {
     const state=this.card._fullLibraryState;
+    const owner=libraryOwners.get(state);
+    const sameSession=()=>{
+      checkLibraryOwner(this.card);
+      return libraryOwners.get(state)===owner && this.card._fullLibraryState===state;
+    };
     state.loading=true;state.loadStarted=Date.now();state.error=null;this.render();
     const loaderTimer=setTimeout(()=>{if(state.loading&&this.card.isConnected)this.render();},160);
     try {
       const groups={plex:[],radarr:[],sonarr:[]};
+      const hass=this.card._hass;
+      const recent=!refresh && !state.groups && recentLibraries.get(hass.connection);
+      const candidate=recent && recent.user===hass.user?.id && Date.now()-recent.grantsUpdated<revisitMs ? recent : null;
       let page=1,response,revision;
       do {
-        response=await fetchMediaLibrary(this.card._hass,{page,refresh:refresh&&page===1,
+        const known=candidate || state;
+        response=await fetchMediaLibrary(hass,{page,refresh:refresh&&page===1,
           ...(page>1&&revision?{snapshot_id:revision}:{}),
-          ...(page===1&&!refresh&&state.revision&&Date.now()-(state.grantsUpdated||0)<30*60000?{since_revision:state.revision}:{})});
+          ...(page===1&&!refresh&&known.revision&&Date.now()-(known.grantsUpdated||0)<30*60000?{since_revision:known.revision}:{})});
+        if(!sameSession() || !this.card.isConnected)return;
+        if(page===1 && candidate && response?.unchanged){
+          if(response.complete && response.revision===candidate.revision &&
+             response.cache?.scope_id===candidate.scope && Date.now()-candidate.grantsUpdated<revisitMs &&
+             recentLibraries.get(hass.connection)===candidate){
+            state.groups=candidate.groups;
+            state.revision=candidate.revision;
+            state.grantsUpdated=candidate.grantsUpdated;
+            state.loaded=true;
+          }else{
+            response=await fetchMediaLibrary(hass,{page,refresh:false});
+            if(!sameSession() || !this.card.isConnected)return;
+          }
+        }
         if(page===1&&response?.unchanged&&state.groups){
           state.complete=response.complete;state.cache=response.cache;state.error=response.complete?null:'library_incomplete';state.updated=Date.now();return;
         }
@@ -858,7 +928,10 @@ class MediaLibraryView {
       state.groups=groups;state.loaded=true;state.complete=response.complete;state.cache=response.cache;state.revision=revision;state.grantsUpdated=Date.now();
       if(!response.complete)state.error='library_incomplete';
       state.updated=Date.now();
-    } catch(error) {state.error=error?.code || 'library_unavailable';}
+      rememberLibrary(hass,state);
+    } catch(error) {
+      if(sameSession())state.error=error?.code || 'library_unavailable';
+    }
     finally {
       clearTimeout(loaderTimer);
       state.loading=false;
@@ -875,10 +948,13 @@ class MediaLibraryView {
     this.collectionFocusKey=null;
     clearTimeout(this.searchTimer);
     ++this.searchVersion;
+    const hadCatalog=this.catalog.length>0;
     this.catalog=[];this.searchPage=0;this.totalPages=0;this.searchError=null;
     this.localLimit=60;
     this.searching=this.input.value.trim().length>=2;
-    this.refresh();
+    // Typing filters the already merged entries unless remote rows must be removed.
+    if(hadCatalog || !this.entries)this.refresh();
+    else this.render();
     if(this.searching) this.searchTimer=setTimeout(()=>this.searchCatalog(1),350);
   }
 
@@ -887,6 +963,7 @@ class MediaLibraryView {
     const query=this.input.value.trim();
     if(query.length<2)return;
     const version=this.searchVersion;
+    const previousCatalog=this.catalog;
     this.searching=true;this.searchError=null;this.render();
     try {
       const response=await searchMediaCatalog(this.card._hass,query,this.card._hass?.language,page);
@@ -897,7 +974,11 @@ class MediaLibraryView {
       if(version!==this.searchVersion || !this.card.isConnected)return;
       this.searchError=error?.code || 'metadata_unavailable';
     } finally {
-      if(version===this.searchVersion && this.card.isConnected){this.searching=false;this.refresh();}
+      if(version===this.searchVersion && this.card.isConnected){
+        this.searching=false;
+        if(this.catalog!==previousCatalog)this.refresh();
+        else this.render();
+      }
     }
   }
 
@@ -1183,11 +1264,36 @@ const esc=escapeMediaHtml;
 const identity=item=>`${item.media_type}:${item.tmdb_id}`;
 const entryIdentity=entry=>`${entry.kind}:${entry.ids.tmdb}`;
 // Sensor dev.14 keys local artwork by Plex server, item, type and revision.
-const plexCache=/^\/local\/mediarr\/cache\/plex_[a-f0-9]{16}_[1-9][0-9]{0,18}_(poster|backdrop)_[a-f0-9]{16}\.jpg$/;
+const plexCache=/^\/local\/mediarr\/cache\/plex_[a-f0-9]{16}_([1-9][0-9]{0,18})_(poster|backdrop)_([a-f0-9]{16})\.jpg$/;
 function cachedPlexImage(entry,field) {
   const url=entry?.[field];
-  return plexCache.exec(url)?.[1]===(field==='poster'?'poster':'backdrop') &&
-    entry.refs.some(ref=>ref.provider==='plex' && ref.item[field]===url);
+  const match=plexCache.exec(url);
+  return match?.[2]===(field==='poster'?'poster':'backdrop') &&
+    entry.refs.some(ref=>ref.provider==='plex' && ref.item[field]===url &&
+      (entry.kind==='tv' || !ref.item.plex_id || String(ref.item.plex_id)===match[1]));
+}
+// A Plex sensor file and an authenticated library URL can name the same
+// image. A title match alone is insufficient, including for remakes.
+function preferLocalPlex(entry,localArtwork) {
+  if(entry.refs.length<2)return;
+  const full=entry.refs.find(ref=>ref.entityKey==='plex_full_entity')?.item;
+  const key=/^(\d+):([1-9]\d*)$/.exec(full?.library_key);
+  if(!key)return;
+  const sensor=entry.refs.find(ref=>ref.provider==='plex' && ref.entityKey!=='plex_full_entity' &&
+    String(ref.item.plex_id)===key[2])?.item;
+  if(!sensor)return;
+  for(const field of ['poster','banner']){
+    const local=sensor[field],match=plexCache.exec(local);
+    if(!match || match[1]!==key[2] || match[2]!==(field==='poster'?'poster':'backdrop'))continue;
+    const url=entry[field];
+    const path='/api/mediarr/library_image/'+key[1]+'/'+key[2]+(field==='banner'?'/art':'');
+    if(url!==full[field] || !url?.startsWith(path+'?'))continue;
+    const params=new URLSearchParams(url.slice(path.length+1));
+    if(params.get('v')!==match[3] || !params.get('scope') ||
+       (full.library_scope && full.library_scope!==params.get('scope')))continue;
+    localArtwork.set(local,url);
+    entry[field]=local;
+  }
 }
 function cinemaArtworkIdentity(value) {
   try {
@@ -1326,9 +1432,22 @@ class CinemaLibraryView extends MediaLibraryView {
     finally{if(this.alive&&version===this.collectionVersion){this.collectionLoading=false;this.render();}}
   }
 
-  refresh() {
-    const extra=[...this.catalog,...(this.collectionParts||[]),...this.discovery.trending,...this.discovery.personal,...this.discovery.upcoming];
-    this.setLibraryEntries(mediaEntriesForCard(this.card,extra));
+  refresh({hassUpdate=false}={}) {
+    // HA publishes a new state object for a changed entity. Other devices can
+    // update many times per second without changing any library source.
+    const {config,_hass:hass,_fullLibraryState:library}=this.card;
+    const inputs=[config,hass?.connection,hass?.user?.id,hass?.language,library?.groups];
+    for(const [key,id] of Object.entries(config)){
+      if(key.endsWith('_entity'))inputs.push(id,hass?.states?.[id]);
+    }
+    if(!hassUpdate || this.libraryInputs?.length!==inputs.length ||
+       inputs.some((item,index)=>item!==this.libraryInputs[index])){
+      const extra=[...this.catalog,...(this.collectionParts||[]),...this.discovery.trending,...this.discovery.personal,...this.discovery.upcoming];
+      this.setLibraryEntries(mediaEntriesForCard(this.card,extra));
+      this.localArtwork=new Map();
+      for(const entry of this.entries)preferLocalPlex(entry,this.localArtwork);
+      this.libraryInputs=inputs;
+    }
     this.renderPlayback();
     this.render();
   }
@@ -1416,7 +1535,7 @@ class CinemaLibraryView extends MediaLibraryView {
     const count=matchMedia('(max-width: 700px)').matches?4:8;
     this.nextRailPosters.set(name,entries.slice(limit,limit+count)
       .filter(entry=>entry.poster&&!this.provisionalArtwork(entry)).map(entry=>entry.poster));
-    return `<div class="cinema-rail" data-rail="${name}" role="region" aria-label="${esc(name)}">${entries.length?entries.slice(0,limit).map((entry,i)=>this.poster(entry,name==='library' && i<4 && !navigator.connection?.saveData)).join(''):`<p class="cinema-empty">${esc(empty||this.label('Keine passenden Titel.','No matching titles.'))}</p>`}${entries.length>limit?`<button class="cinema-rail-more" type="button" data-more="${name}">${esc(this.label('Mehr anzeigen','Show more'))}</button>`:''}</div>`;
+    return `<div class="cinema-rail" data-rail="${name}" role="region" aria-label="${esc(name)}">${entries.length?entries.slice(0,limit).map((entry,i)=>this.poster(entry,name==='library' && i<(count===4?3:6) && !navigator.connection?.saveData)).join(''):`<p class="cinema-empty">${esc(empty||this.label('Keine passenden Titel.','No matching titles.'))}</p>`}${entries.length>limit?`<button class="cinema-rail-more" type="button" data-more="${name}">${esc(this.label('Mehr anzeigen','Show more'))}</button>`:''}</div>`;
   }
 
   hasLibraryContent() {
@@ -1478,7 +1597,8 @@ class CinemaLibraryView extends MediaLibraryView {
     if(this.input.value.trim()){this.renderSearch();return;}
     const own=curatedCinemaEntries(this.entries,{selection:this.selection,kind:this.kind,genre:this.genre,unseen:this.unseen,collectionKeys:this.collectionKeys});
     const genres=[...new Set(this.entries.filter(entry=>entry.stage==='ready').flatMap(entry=>mediaNames(entry.item.genres||entry.item.genre)))].sort();
-    const trending=this.sourceEntries('trending').length?this.sourceEntries('trending'):this.entries.filter(entry=>entry.stage==='discover'&&entry.refs.some(ref=>ref.provider==='tmdb'&&!ref.entityKey.includes('upcoming'))).slice(0,20);
+    const discovered=this.sourceEntries('trending');
+    const trending=discovered.length?discovered:this.entries.filter(entry=>entry.stage==='discover'&&entry.refs.some(ref=>ref.provider==='tmdb'&&!ref.entityKey.includes('upcoming'))).slice(0,20);
     const personal=this.sourceEntries('personal').filter(entry=>entry.stage==='discover');
     const upcoming=this.upcomingMode==='all'?this.sourceEntries('upcoming'):this.entries.filter(entry=>entry.stage==='waiting'&&!mediaDownload(entry));
     const hero=[...own,...trending,...personal,...upcoming].find(entry=>entry.key===this.heroKey)||own[0]||trending[0];
@@ -1493,7 +1613,7 @@ class CinemaLibraryView extends MediaLibraryView {
     const artwork=[];
     const longest=Math.max(...rails.map(rail=>rail.length));
     for(let i=0;i<longest;i++)for(const rail of rails)if(rail[i])artwork.push(rail[i]);
-    retainMediaBackdrops(this.card,'cinema',artwork.filter(entry=>!this.provisionalArtwork(entry,'banner')));
+
     const options=[['recent',this.label('Zuletzt hinzugefügt','Recently added')],['unwatched',this.label('Noch nicht gesehen','Unwatched')],['started',this.label('Angefangen','Started')]];
     const homeMarkup=`${hero?this.heroMarkup(hero):`<section class="cinema-hero cinema-hero-empty"><div class="cinema-hero-copy"><h1>${esc(this.label('Dein nächster Filmabend','Your next movie night'))}</h1><p>${esc(this.label('Durchsuche Filme und Serien oder lade deine Plex-Mediathek.','Search movies and series or load your Plex library.'))}</p><button type="button" class="cinema-reload">${esc(this.label('Mediathek laden','Load library'))}</button></div></section>`}
       <section class="cinema-library-section"><div class="cinema-section-heading"><h2>${esc(this.label('Aus deiner Mediathek','From your library'))}</h2><div class="cinema-filters"><label><span class="sr-only">${esc(this.label('Auswahl','Selection'))}</span><select class="cinema-selection">${options.map(([key,title])=>`<option value="${key}" ${this.selection===key?'selected':''}>${esc(title)}</option>`).join('')}${this.collections.length?`<optgroup label="Plex">${this.collections.map(c=>`<option value="collection:${esc(c.id)}" ${this.selection==='collection:'+c.id?'selected':''}>${esc(c.title)}</option>`).join('')}</optgroup>`:''}</select></label><label><span class="sr-only">${esc(this.label('Medientyp','Media type'))}</span><select class="cinema-kind">${[['all',this.label('Filme & Serien','Movies & series')],['movie',this.label('Filme','Movies')],['tv',this.label('Serien','Series')]].map(([key,title])=>`<option value="${key}" ${this.kind===key?'selected':''}>${esc(title)}</option>`).join('')}</select></label><label><span class="sr-only">Genre</span><select class="cinema-genre"><option value="">Genre</option>${genres.map(g=>`<option value="${esc(g)}" ${this.genre===g?'selected':''}>${esc(g)}</option>`).join('')}</select></label><label class="cinema-unseen"><input type="checkbox" ${this.unseen||this.selection==='unwatched'?'checked':''} ${this.selection==='unwatched'?'disabled':''}>${esc(this.label('Ungesehen','Unwatched'))}</label></div></div>${this.selection.startsWith('collection:')&&this.collectionLoading?`<p role="status">${esc(this.label('Sammlung wird geladen …','Loading collection …'))}</p>`:this.selection.startsWith('collection:')&&this.collectionError?`<p role="status">${esc(this.label('Plex-Sammlung nicht erreichbar.','Plex collection unavailable.'))}</p>`:''}${this.rail('library',own)}</section>
@@ -1503,6 +1623,11 @@ class CinemaLibraryView extends MediaLibraryView {
     const signature=homeMarkup+JSON.stringify([this.waitingForArtwork,hero?.key,mediaBackdropImages(hero),hero?.poster]);
     this.checkArtworkMetadata([hero,...artwork.slice(0,84)]);
     if(this.homeSignature===signature)return;
+    // Start the selected wide image before eager posters occupy all connections.
+    if(hero && !this.provisionalArtwork(hero,'banner')){
+      preloadMediaBackdrops(this.card,[hero]);
+      prioritizeMediaBanner(this.card,hero);
+    }
     if(!hero)setMediaBackdrop(this.home.querySelector('.cinema-hero-backdrop'),null,this.card);
     this.homeSignature=signature;patchCinemaDOM(this.home,homeMarkup);
     this.bindHome(hero);
@@ -1831,6 +1956,8 @@ class CinemaLibraryView extends MediaLibraryView {
   }
 
   stopPosterLoading() {
+    this.bannerObserver?.disconnect();
+    this.bannerObserver=null;
     this.railObserver?.disconnect();
     this.railObserver=null;
     this.posterObservers?.forEach(observer=>observer.disconnect());
@@ -1839,7 +1966,24 @@ class CinemaLibraryView extends MediaLibraryView {
 
   watchPosterRails() {
     this.stopPosterLoading();
-    if(!window.IntersectionObserver || navigator.connection?.saveData)return;
+    if(!window.IntersectionObserver || navigator.connection?.saveData){
+      retainMediaBackdrops(this.card,'cinema',[]);
+      return;
+    }
+    // Only warm wide artwork for posters the user can actually select.
+    // The viewport observer also accounts for horizontal clipping and hidden rails.
+    const visible=new Set();
+    const banners=this.bannerObserver=new IntersectionObserver(changes=>{
+      if(this.bannerObserver!==banners)return;
+      for(const {target,isIntersecting} of changes){
+        if(isIntersecting)visible.add(target);
+        else visible.delete(target);
+      }
+      const keys=new Set([...visible].map(button=>button.dataset.selectKey));
+      const entries=this.entries.filter(entry=>keys.has(entry.key)&&!this.provisionalArtwork(entry,'banner'));
+      retainMediaBackdrops(this.card,'cinema',entries);
+    });
+    this.home.querySelectorAll('.cinema-poster,.cinema-upcoming-card').forEach(button=>banners.observe(button));
     // A rail clips its children horizontally. Observe the rail in the page
     // first so offscreen rows don't all start fetching at once.
     const observers=this.posterObservers=new Map();
@@ -1884,7 +2028,19 @@ class CinemaLibraryView extends MediaLibraryView {
     this.artworkTimers ||= new Set();
     root.querySelectorAll('img').forEach(img=>{
       img.onerror=null;
-      if(img._artBound)return;
+      const fallback=()=>{
+        const alternate=this.localArtwork?.get(img.getAttribute('src'));
+        if(!alternate)return false;
+        clearTimeout(img._artRetry);
+        this.artworkTimers.delete(img._artRetry);
+        img._artRetry=null;
+        img.src=alternate;
+        return true;
+      };
+      if(img._artBound){
+        if(img._artFailed)fallback();
+        return;
+      }
       img._artBound=true;
       img.addEventListener('load',()=>{img._artFailed=false;img._artAttempts=0;img.hidden=false;clearTimeout(img._artRetry);this.artworkTimers.delete(img._artRetry);img._artRetry=null;});
       const scheduleRetry=()=>{
@@ -1898,10 +2054,10 @@ class CinemaLibraryView extends MediaLibraryView {
         },delay);
         this.artworkTimers.add(img._artRetry);
       };
-      img.addEventListener('error',()=>{img._artFailed=true;img.hidden=true;scheduleRetry();});
+      img.addEventListener('error',()=>{img._artFailed=true;if(fallback())return;img.hidden=true;scheduleRetry();});
     });
   }
-  destroy() {this.nextSearchObserver?.disconnect();this.nextImages?.clear();clearTimeout(this.initialArtworkTimer);this.stopPosterLoading();clearInterval(this.playbackTimer);this.closeTrailer(true);this.alive=false;for(const timer of this.artworkTimers||[])clearTimeout(timer);this.artworkTimers?.clear();++this.discoveryVersion;++this.collectionVersion;if(this.playerDialog){this.playerDialog.close();this.playerDialog.remove();this.playerDialog=null;}super.destroy();this.card.classList.remove('mediarr-cinema');}
+  destroy() {this.nextSearchObserver?.disconnect();this.nextImages?.clear();clearTimeout(this.initialArtworkTimer);this.stopPosterLoading();retainMediaBackdrops(this.card,'cinema',[]);clearInterval(this.playbackTimer);this.closeTrailer(true);this.alive=false;for(const timer of this.artworkTimers||[])clearTimeout(timer);this.artworkTimers?.clear();++this.discoveryVersion;++this.collectionVersion;if(this.playerDialog){this.playerDialog.close();this.playerDialog.remove();this.playerDialog=null;}super.destroy();this.card.classList.remove('mediarr-cinema');}
 }
 
 // ---- cinema-styles.js ----
@@ -5657,7 +5813,7 @@ class MediarrCard extends HTMLElement {
     // The unified library owns its rendering. Legacy provider renderers assume
     // legacy-only lists and payload formats and must not run in this view.
     if (this._libraryView) {
-      this._libraryView.refresh();
+      this._libraryView.refresh({hassUpdate:true});
       return;
     }
 

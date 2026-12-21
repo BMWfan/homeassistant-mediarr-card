@@ -182,3 +182,16 @@ test('four empty Immaculaterr lists do not generate phantom titles or suppress o
   const entries=collectMediaLibrary(config,{states:{t:state([{title:'Film A',type:'movie',tmdb_id:1001,overview:'Synopsis'}]),m1:state([]),s1:state([]),m2:state([]),s2:state([])}});
   assert.equal(entries.length,1);assert.equal(entries[0].title,'Film A');
 });
+
+test('bridge removes the absorbed title from fallback lookup without merging later conflicting IDs',()=>{
+  const rows=[
+    {title:'First',year:2024,tmdb_id:1},
+    {title:'Other',year:2024,imdb_id:'tt42'},
+    {title:'First',year:2024,tmdb_id:1,imdb_id:'tt42'},
+    {title:'Other',year:2024},
+    {title:'First',year:2024,tmdb_id:2},
+    {title:'First',year:2024},
+  ].map(item=>({...item,media_type:'movie'}));
+  const result=collectMediaLibrary({plex_entity:'p'},{states:{p:state(rows)}});
+  assert.deepEqual(result.map(entry=>[entry.title,entry.refs.length]),[['First',4],['Other',1],['First',1]]);
+});
