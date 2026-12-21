@@ -57,21 +57,32 @@ export const cinemaStyles = `
   .library-trailer { display:inline-block; color:#6ce6ed; border:1px solid #34586b; border-radius:7px; padding:8px 12px; margin:8px 0; text-decoration:none; }
   .library-actions { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
   .cinema-trailer-window, .cinema-trailer-exit {
-    position:fixed; inset:0; margin:auto; padding:0; border:0; box-sizing:border-box;
-    width:min(85vw,156vh); width:min(85vw,156dvh); max-width:none; max-height:none;
-    aspect-ratio:16/9; overflow:hidden; background:#060d14; color:#f4fbff;
-    border-radius:clamp(12px,1.4vw,24px); box-shadow:0 32px 110px #020913a8;
+    --rim:clamp(8px,1.35vw,22px);
+    --bar:clamp(52px,7vh,74px);
+    --edge:linear-gradient(110deg,#42eaff,#72baff 43%,#a085ff 65%,#cf65ff);
+    /* Reserve the title row, lower rim and border before sizing the 16:9 video. */
+    --chrome:calc(var(--bar) + var(--rim) + 4px);
+    position:fixed; inset:0; margin:auto; padding:0 var(--rim) var(--rim); box-sizing:border-box;
+    width:min(85vw,calc((92vh - var(--chrome)) * 16 / 9 + 2 * var(--rim) + 4px));
+    width:min(85vw,calc((92dvh - var(--chrome)) * 16 / 9 + 2 * var(--rim) + 4px));
+    max-width:none; max-height:none; overflow:hidden; color:#f4fbff;
+    border:2px solid transparent; border-radius:calc(var(--rim) + 10px);
+    background:linear-gradient(115deg,#071d2c,#070e1c 46%,#1d1031) padding-box,var(--edge) border-box;
+    box-shadow:-10px 0 32px #03dfff80,10px 0 32px #bd42ff94,
+      -32px 0 78px #00cfff45,32px 0 78px #ad37ff52,0 30px 80px #020913a8;
   }
+  .cinema-trailer-window[open] { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:var(--bar) auto; }
   .cinema-trailer-exit, .cinema-trailer-exit::backdrop { pointer-events:none; }
-  .cinema-trailer-exit { height:auto; background:linear-gradient(140deg,#172e3e,#060d14 70%); }
+  .cinema-trailer-exit::after { min-height:200px; content:""; display:block; margin-top:var(--bar); aspect-ratio:16/9; }
   .cinema-trailer-exit::backdrop {
-    background:rgba(82,108,136,.52); backdrop-filter:blur(24px);
+    background:rgba(4,11,26,.68); backdrop-filter:blur(24px);
     animation:mediarr-glass-out .16s ease-out forwards;
   }
   @keyframes mediarr-glass-out { to { opacity:0; backdrop-filter:blur(0); } }
-  .cinema-trailer-window iframe { display:block; width:100%; aspect-ratio:16/9; border:0; background:#060d14; }
+  .cinema-trailer-window iframe, .cinema-trailer-loading { grid-area:2/1; border-radius:10px; min-width:0; }
+  .cinema-trailer-window iframe { display:block; width:100%; min-height:200px; aspect-ratio:16/9; border:0; background:#060d14; }
   .cinema-trailer-loading {
-    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    min-height:0; display:flex; align-items:center; justify-content:center;
     gap:12px; color:#e8fbff; pointer-events:auto; font:500 clamp(14px,1.3vw,18px)/1.4 system-ui;
     background:radial-gradient(ellipse at 50% 80%,#164753d9,transparent 80%),linear-gradient(125deg,#0d2133,#060d17);
   }
@@ -84,41 +95,29 @@ export const cinemaStyles = `
     @keyframes mediarr-loader { to { transform:rotate(1turn); } }
   }
   .cinema-trailer-window header {
-    position:absolute; inset:0 0 auto; z-index:1; display:flex; align-items:center;
-    padding:clamp(10px,2vw,32px); padding-bottom:clamp(26px,5vw,88px); gap:10px;
-    background:linear-gradient(#030c18b3,transparent); pointer-events:none;
-    transition:opacity .25s ease, transform .25s ease;
+    display:flex; align-items:center; gap:10px; padding-left:5px;
   }
   .cinema-trailer-window header strong {
     flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-    font:600 clamp(15px,1.7vw,28px)/1.2 system-ui; letter-spacing:-.025em; text-shadow:0 2px 8px #000a;
+    font:600 clamp(15px,1.7vw,28px)/1.2 system-ui; letter-spacing:.08em; text-shadow:0 2px 8px #000a;
   }
   .cinema-trailer-window header :is(a,.cinema-trailer-close) {
     pointer-events:auto; display:grid; place-items:center; box-sizing:border-box;
     width:44px; height:44px; padding:0; flex:none; border-radius:50%; cursor:pointer;
-    background:#0b1a2e8c; color:#fff; border:1px solid #e5faff35;
+    background:linear-gradient(#ffffff24,#ffffff0a); color:#fff; border:1px solid #e5faff50;
     -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px);
   }
   .cinema-trailer-window header svg { width:22px; height:22px; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; fill:none; }
   .cinema-trailer-window header :is(a,.cinema-trailer-close):is(:hover,:focus-visible) { color:#081825; background:#6ce6ed; }
-  /* The provider handles playback controls. Keep the dialog actions
-     discoverable even when pointer events remain inside the video. */
-  .cinema-trailer-window.trailer-loaded header:not(:focus-within):not(:hover) {
-    opacity:.62; transition-delay:2.5s;
-  }
-  .cinema-trailer-window header strong { transition:opacity .25s ease; }
-  .cinema-trailer-window.trailer-loaded header:not(:focus-within):not(:hover) strong {
-    opacity:0; transition-delay:2.5s;
-  }
   .cinema-trailer-window::backdrop {
-    background:rgba(82,108,136,.52);
+    background:rgba(4,11,26,.68);
     -webkit-backdrop-filter:blur(24px) saturate(.55); backdrop-filter:blur(24px) saturate(.55);
   }
   @media(prefers-reduced-motion:no-preference) {
     .cinema-trailer-window[open] { animation:mediarr-trailer-in .24s cubic-bezier(.2,.8,.2,1); }
     @keyframes mediarr-trailer-in { from { opacity:0; transform:scale(.94); } }
   }
-  @media(prefers-reduced-motion:reduce) { .cinema-trailer-window header, .cinema-trailer-window header strong { transition:none; } }
+  @media(forced-colors:active) { .cinema-trailer-window { border-color:CanvasText; } }
   .library-episode-status { color:#6ce6ed; line-height:1.6; }
   .cinema-unseen:has(input:disabled) { opacity:.45; cursor:default; }
   .cinema-rail { display:grid; grid-auto-flow:column; grid-auto-columns:calc((100% - 5 * 14px) / 6); gap:14px; overflow-x:auto; padding:3px 3px 12px; scroll-snap-type:x proximity; scrollbar-width:thin; scrollbar-color:#344957 transparent; align-items:start; }

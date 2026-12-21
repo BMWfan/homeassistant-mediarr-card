@@ -68,12 +68,20 @@ try {
     assert.equal(await modal.locator('strong').innerText(),'Die Odyssee');
     const rect=await modal.boundingBox();
     assert.ok(Math.abs(rect.x+rect.width/2-width/2)<2 && Math.abs(rect.y+rect.height/2-height/2)<2);
-    assert.ok(rect.width<=width*.85+1 && rect.height<=height && Math.abs(rect.width/rect.height-16/9)<.02);
+    const player=await frame.boundingBox();
+    const header=await modal.locator('header').boundingBox();
+    assert.ok(rect.width<=width*.85+1 && rect.height<=height);
+    assert.ok(header.height>=44 && header.y+header.height<=player.y+.5);
+    assert.ok(player.x>rect.x && player.y+player.height<rect.y+rect.height);
+    assert.ok(player.height>=200);
+    assert.ok(Math.abs(player.height-Math.max(200,player.width/(16/9)))<1);
+    assert.ok(await modal.evaluate(el=>getComputedStyle(el).boxShadow!=='none'));
     if(width===1440){
       const full=video.getByRole('button');
       await full.click();
       await page.waitForFunction(()=>!!document.fullscreenElement,null,{timeout:2000});
       await video.locator('body:fullscreen').waitFor({timeout:2000});
+      await page.waitForFunction(()=>document.querySelector('main').shadowRoot.querySelector('iframe').getBoundingClientRect().width===innerWidth,null,{timeout:2000});
       await full.click();
       await page.waitForFunction(()=>!document.fullscreenElement,null,{timeout:2000});
       await video.locator('body:fullscreen').waitFor({state:'detached',timeout:2000});
