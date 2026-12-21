@@ -1833,8 +1833,8 @@ const cinemaStyles = `
   .cinema-trailer-window header svg { width:22px; height:22px; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; fill:none; }
   .cinema-trailer-window header :is(a,.cinema-trailer-close):is(:hover,:focus-visible) { color:#081825; background:#6ce6ed; }
   .cinema-trailer-window::backdrop, .cinema-trailer-exit::backdrop {
-    background:rgba(211,231,247,.16);
-    -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px);
+    background:rgba(211,231,247,.08);
+    -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px);
   }
   @media(prefers-reduced-motion:no-preference) {
     .cinema-trailer-window[open] { animation:mediarr-trailer-in .24s cubic-bezier(.2,.8,.2,1); }
