@@ -223,6 +223,7 @@ export class CinemaLibraryView extends MediaLibraryView {
     this.shell.querySelector('.cinema-detail').hidden=!this.detailKey;
     this.shell.querySelector('.cinema-search-results').hidden=!!this.detailKey||!this.input.value.trim();
     this.home.hidden=!!this.detailKey||!!this.input.value.trim();
+    if(this.home.hidden)this.selectTouchPoster(null);
     if(this.detailKey) {
       const entry=this.inheritCollection(this.entries.find(entry=>entry.key===this.detailKey));
       this.checkArtworkMetadata([entry]);
@@ -318,12 +319,23 @@ export class CinemaLibraryView extends MediaLibraryView {
     return time>Date.now()?`${caption}${new Date(time).toLocaleDateString(this.card._hass?.language||'en')}`:this.label('Wartet auf Verfügbarkeit','Awaiting availability');
   }
 
-  bindHome(hero) {
+  selectTouchPoster(poster) {
+    this.touchPoster?.removeAttribute('aria-current');
+    this.touchPoster=poster;
+    poster?.setAttribute('aria-current','true');
+  }
+
+  bindPosters() {
+    // DOM patches remove transient attributes on retained buttons.
+    const selected=this.touchPoster;
+    if(selected)this.selectTouchPoster(this.home.contains(selected) && selected.dataset.selectKey===this.heroKey ? selected : null);
     const cancelPreview=()=>{clearTimeout(this.previewTimer);this.previewPoster=null;};
     const preview=event=>{
       const poster=event.currentTarget,key=poster.dataset.selectKey;
       cancelPreview();
-      if(key===this.heroKey || event.pointerType==='touch')return;
+      if(event.pointerType==='touch')return;
+      this.selectTouchPoster(null);
+      if(key===this.heroKey)return;
       this.previewPoster=poster;
       prioritizeMediaBanner(this.card,this.entries.find(item=>item.key===key));
       const current=()=>this.previewPoster===poster && poster.isConnected && !this.home.hidden && !this.detailKey && !this.input.value.trim();
@@ -341,11 +353,37 @@ export class CinemaLibraryView extends MediaLibraryView {
       },120);
     };
     for(const poster of this.home.querySelectorAll('.cinema-poster,.cinema-upcoming-card')) {
-      poster.onpointerenter=preview;
+      // Only a completed click selects. Native scrolling cancels the gesture.
+      // Older WebKit sends a MouseEvent without pointerType for touch clicks.
+      let touchUp=false;
+      poster.onpointerup=event=>{touchUp=event.pointerType==='touch';};
+      poster.onclick=event=>{
+        const touch=event.pointerType ? event.pointerType==='touch' : touchUp && event.detail>0;
+        touchUp=false;
+        const key=poster.dataset.selectKey;
+        if(!touch || this.touchPoster===poster){
+          this.openDetails(key,poster);
+          return;
+        }
+        cancelPreview();
+        this.selectTouchPoster(poster);
+        if(this.heroKey!==key){
+          this.heroKey=key;
+          this.render();
+        }
+      };
+      poster.onpointerenter=event=>{
+        this.home.toggleAttribute('data-touch',event.pointerType==='touch');
+        preview(event);
+      };
       poster.onfocus=event=>{if(poster.matches(':focus-visible'))preview(event);};
       poster.onpointerleave=poster.onblur=()=>{if(this.previewPoster===poster)cancelPreview();};
     }
-    this.home.querySelectorAll('[data-select-key]').forEach(button=>button.onclick=()=>this.openDetails(button.dataset.selectKey,button));
+  }
+
+  bindHome(hero) {
+    this.bindPosters();
+    this.home.querySelectorAll('[data-select-key]:not(.cinema-poster,.cinema-upcoming-card)').forEach(button=>button.onclick=()=>this.openDetails(button.dataset.selectKey,button));
     const primary=this.home.querySelector('.cinema-primary');
     if(primary)primary.onclick=()=>{
       const action=this.home.querySelector('.cinema-primary').dataset.heroAction;

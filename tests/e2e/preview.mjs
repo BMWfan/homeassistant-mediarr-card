@@ -140,6 +140,62 @@ try {
   release();
   assert.match(await result,/slow/);
   assert.deepEqual(unexpected,[]);
+  // Drive native touch input over an overflowing rail, then switch to mouse and keyboard.
+  await page.setViewportSize({width:390,height:844});
+  await page.evaluate(async()=>{
+    const {CinemaLibraryView}=await import('/cinema-library.js');
+    const root=document.querySelector('main').shadowRoot;
+    const home=document.createElement('div');
+    home.className='cinema-home';
+    root.append(home);
+    const entries=Array.from({length:10},(_,i)=>({key:String(i),title:'Title '+i,item:{},stage:'ready',refs:[]}));
+    const view=Object.assign(Object.create(CinemaLibraryView.prototype),{
+      home,entries,railLimits:{},heroKey:'0',card:{},input:{value:''},label:(_,en)=>en,
+      render(){
+        home.querySelector('output').textContent=this.heroKey;
+        this.bindPosters();
+      },
+      openDetails(key){home.dataset.opened=key;this.selectTouchPoster(null);}
+    });
+    home.innerHTML='<output></output>'+view.rail('library',entries);
+    view.render();
+  });
+  const home=page.locator('.cinema-home');
+  const posters=home.locator('.cinema-poster');
+  const first=posters.first(),second=posters.nth(1);
+  const ring=poster=>poster.locator('.cinema-poster-art').evaluate(el=>getComputedStyle(el).boxShadow);
+  const opened=()=>home.getAttribute('data-opened');
+  await first.tap();
+  assert.equal(await opened(),null);
+  assert.equal(await first.getAttribute('aria-current'),'true');
+  await second.tap();
+  assert.equal(await home.locator('output').textContent(),'1');
+  assert.equal(await home.locator('[aria-current]').count(),1);
+  assert.equal(await opened(),null);
+  const selectedRing=await ring(second);
+  assert.match(selectedRing,/rgb\(43, 214, 228\).*2px/);
+  const rail=home.locator('.cinema-rail');
+  const {x,y,width}=await rail.boundingBox();
+  const cdp=await page.context().newCDPSession(page);
+  const drag=(type,offset)=>cdp.send('Input.dispatchTouchEvent',{type,
+    touchPoints:type==='touchEnd'?[]:[{x:x+width-offset,y:y+45}]});
+  await drag('touchStart',40);
+  for(const offset of [75,120,165,210])await drag('touchMove',offset);
+  await drag('touchEnd');
+  await cdp.detach();
+  await page.waitForFunction(()=>document.querySelector('main').shadowRoot.querySelector('.cinema-rail').scrollLeft>0,null,{timeout:2000});
+  assert.equal(await opened(),null);
+  assert.equal(await second.getAttribute('aria-current'),'true');
+  await second.tap();
+  assert.equal(await opened(),'1');
+  assert.equal(await home.locator('[aria-current]').count(),0);
+  await first.hover();
+  await page.waitForFunction(()=>document.querySelector('main').shadowRoot.querySelector('output').textContent==='0',null,{timeout:2000});
+  assert.equal(await ring(first),selectedRing);
+  await first.click();
+  assert.equal(await opened(),'0');
+  await second.press('Enter');
+  assert.equal(await opened(),'1');
   assert.deepEqual(errors,[]);
   console.log('PASS: direct navigation, no SDK, responsive modal, fullscreen, focus, dismissal, delayed load and preview recovery');
 } finally {await browser.close();}

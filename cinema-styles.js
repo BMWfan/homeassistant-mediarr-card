@@ -124,7 +124,10 @@ export const cinemaStyles = `
   .cinema-poster { min-width:0; border:0; background:transparent; color:#eef3f8; padding:0; text-align:left; scroll-snap-align:start; }
   .cinema-poster-art { position:relative; display:grid; place-items:center; aspect-ratio:2/3; background:linear-gradient(140deg,#21394a,#101923); border-radius:9px; overflow:hidden; box-shadow:0 0 0 1px #ffffff0c; }
   .cinema-poster-art > img { width:100%; height:100%; object-fit:cover; }
-  .cinema-poster:hover .cinema-poster-art { box-shadow:0 0 0 2px #2bd6e4; }
+  .cinema-home { --poster-ring:0 0 0 2px #2bd6e4; }
+  .cinema-home:not([data-touch]) .cinema-poster:hover .cinema-poster-art,
+  .cinema-poster[aria-current="true"] .cinema-poster-art,
+  .cinema-upcoming-card[aria-current="true"] > span { box-shadow:var(--poster-ring); }
   .cinema-poster > strong { display:block; margin-top:9px; font-size:.83rem; font-weight:550; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .cinema-poster > small { display:block; margin-top:3px; color:#a9b5bf; font-size:.72rem; }
   .cinema-poster-status { position:absolute; top:7px; right:7px; display:grid; place-items:center; height:21px; width:21px; border-radius:30px; font-size:.85rem; color:#eafaff; background:#173141df; }
