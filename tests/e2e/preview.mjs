@@ -26,6 +26,7 @@ try {
     if(url.origin!=='https://preview.invalid')return route.abort();
     if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:'<main></main>'});
     if(modules.includes(url.pathname))return route.fulfill({contentType:'text/javascript',body:await readFile(new URL('../..'+url.pathname,import.meta.url))});
+    if(url.pathname==='/bad-cover')return route.fulfill({status:404,body:''});
     if(url.pathname==='/slow'){started();await stalled;}
     return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"/>'});
   });
@@ -217,7 +218,7 @@ try {
       view.bindImages(home);
     },width);
     await page.waitForFunction(i=>document.querySelector('main').shadowRoot.querySelector('.cinema-rail').querySelectorAll('img')[i].naturalWidth>0,ahead,{timeout:3500});
-    assert.ok(!posterRequests.some(path=>path.endsWith('-far')||path.endsWith('/23')));
+    assert.ok(!posterRequests.some(path=>path.endsWith('-far')||path.endsWith('/23')||path.endsWith('/24')));
     await home.locator('.cinema-rail').first().evaluate(el=>{el.scrollLeft=el.scrollWidth;});
     await page.waitForFunction(()=>document.querySelector('main').shadowRoot.querySelector('.cinema-rail').querySelectorAll('img')[23].naturalWidth>0,null,{timeout:3500});
     await home.evaluate(el=>{
@@ -254,12 +255,12 @@ try {
   // The same title can have different artwork in the sensor and full library.
   const firstPaint=await page.evaluate(async()=>{
     const {CinemaLibraryView}=await import('/cinema-library.js');
-    const start=(warm=false,paged=false)=>{
+    const start=(warm=false,paged=false,art={})=>{
       const card=document.createElement('section');
       document.body.append(card);
       card.innerHTML='<div class="card-content"><div></div></div>';
       card.content=card.querySelector('.card-content div');
-      const item={media_type:'movie',tmdb_id:42,title:'Orbit',poster:'/sensor-en.svg',banner:'/banner.svg',watched:false};
+      const item={media_type:'movie',tmdb_id:42,title:'Orbit',poster:'/sensor-en.svg',banner:'/banner.svg',watched:false,...art};
       card._mediaLabel=de=>de;
       card.config={plex_entity:'sensor.plex'};
       let respond;
@@ -267,7 +268,7 @@ try {
       card._hass={language:'de',states:{'sensor.plex':{state:'1',attributes:{data:[item]}}},
         callWS:async req=>req.type!=='mediarr/library'?{}:
           paged&&req.page===1?{total_pages:2,groups:{plex:[{...item,title:'First',tmdb_id:43,poster:'/first.svg'}]}}:library};
-      const groups={plex:[{...item,poster:'/library-de.svg'}]};
+      const groups={plex:[{...item,poster:'/library-de.svg',banner:'/library-art.svg'}]};
       if(warm)card._fullLibraryState={groups,loaded:true};
       const view=new CinemaLibraryView(card);
       const poster=title=>card.querySelector('.cinema-poster[aria-label="'+title+'"] img')?.getAttribute('src');
@@ -284,6 +285,21 @@ try {
         }
       };
     };
+    const prefix='/local/mediarr/cache/plex_0123456789abcdef_42_';
+    const poster=prefix+'poster_0123456789abcdef.jpg';
+    const banner=prefix+'backdrop_fedcba9876543210.jpg';
+    const instant=start(false,true,{poster,banner});
+    if(instant.cover()!==poster || instant.view.home.hidden)throw Error('versioned cover blocked on mount');
+    const image=instant.card.querySelector('[aria-label="Orbit"] img');
+    if(image.fetchPriority!=='high')throw Error('first poster priority');
+    await image.decode();
+    const painted=()=>instant.card.querySelector('.cinema-hero-backdrop')?.style.backgroundImage.includes(banner);
+    for(let i=0;i<60&&!painted();i++)await new Promise(resolve=>setTimeout(resolve,16));
+    if(!painted()||instant.cover()!==poster)throw Error('versioned artwork missing during pagination');
+    if(await instant.finish()!=='/library-de.svg')throw Error('updated library revision ignored');
+    const mixed=start(false,false,{poster});
+    if(mixed.cover()!==poster || mixed.card._backdropImages?.has('/banner.svg'))throw Error('unconfirmed banner');
+    await mixed.finish();
     const secondPage=async fail=>{
       const pending=start(false,true);
       await new Promise(resolve=>setTimeout(resolve,30));
@@ -316,6 +332,60 @@ try {
     interrupted:['/first.svg',undefined,'/sensor-en.svg'],before:undefined,during:undefined,after:'/library-de.svg',
     cached:'/library-de.svg',failed:'/sensor-en.svg',slowTitle:'Orbit',fallback:undefined,
     recovered:'/library-de.svg',searchable:true});
+  await home.evaluate(async el=>{
+    const view=el.view;
+    view.prepareNextPosters('library',['/bad-cover']);
+    const failed=view.nextImages.get('library').get('/bad-cover');
+    view.prepareNextPosters('library',['/bad-cover']);
+    await failed.decode().catch(()=>{});
+    if(view.nextImages.get('library').size)throw Error('failed image retained after observer restart');
+    Object.defineProperty(navigator.connection,'saveData',{value:true,configurable:true});
+    view.prepareNextPosters('library',['/unused.svg']);
+    delete navigator.connection.saveData;
+    if(view.nextImages.has('library'))throw Error('data saver enabled during preload');
+  });
+  // The next screenful should already have pixels when the user expands.
+  for(const width of [390,1440]){
+    await page.setViewportSize({width,height:820});
+    await page.evaluate(async()=>{
+      const {CinemaLibraryView}=await import('/cinema-library.js');
+      const card=document.createElement('section');
+      card.id='expand';
+      card.className='mediarr-cinema';
+      document.querySelector('main').shadowRoot.append(card);
+      card.innerHTML='<div class="card-content"><div></div></div>';
+      card.content=card.querySelector('.card-content div');
+      card._mediaLabel=de=>de;
+      card.config={};
+      const groups={plex:Array.from({length:74},(_,i)=>({media_type:'movie',tmdb_id:i+1,
+        title:'Movie '+String(i).padStart(2,'0'),poster:'/api/mediarr/library_image/more/'+i,
+        banner:'/film.svg',watched:false}))};
+      card._fullLibraryState={groups,loaded:true};
+      card._hass={language:'de',states:{},callWS:async req=>req.type==='mediarr/library'?{total_pages:1,complete:true,groups}:{}};
+      const view=card.view=new CinemaLibraryView(card);
+      view.mount();
+      await card._fullLibraryState.activeLoad;
+    });
+    const card=page.locator('#expand');
+    for(const [group,selector,offset] of [['library','[data-more="library"]',24],['search','.library-load-more',60]]){
+      if(group==='search')await card.evaluate(el=>{el.view.input.value='Movie';el.view.render();});
+      const more=card.locator(selector);
+      await more.scrollIntoViewIfNeeded();
+      const count=group==='library'&&width===390?4:8;
+      await page.waitForFunction(({group,count})=>{
+        const images=document.querySelector('main').shadowRoot.querySelector('#expand').view.nextImages?.get(group);
+        return images?.size===count && [...images.values()].every(img=>img.naturalWidth>0);
+      },{group,count},{timeout:5000});
+      const beforeMore=await card.evaluate((el,{group,selector,offset})=>{
+        const prepared=[...el.view.nextImages.get(group).values()];
+        el.querySelector(selector).click();
+        const nodes=el.querySelectorAll(group==='library'?'[data-rail="library"] .cinema-poster-art img':'.cinema-result-poster img');
+        return prepared.every((img,i)=>nodes[offset+i]===img && img.complete && img.naturalWidth>0);
+      },{group,selector,offset});
+      assert.ok(beforeMore,'ready on click '+group+' '+width);
+    }
+    await card.evaluate(el=>{el.view.destroy();el.remove();});
+  }
   // Drive the real hero and poster handlers with different text and action counts.
   await page.evaluate(async()=>{
     const {CinemaLibraryView}=await import('/cinema-library.js');

@@ -4,6 +4,13 @@ import {MediaLibraryView, mediaEntriesForCard, mediaText, mediaNames, mediaImage
 const esc=escapeMediaHtml;
 const identity=item=>`${item.media_type}:${item.tmdb_id}`;
 const entryIdentity=entry=>`${entry.kind}:${entry.ids.tmdb}`;
+// Sensor dev.14 keys local artwork by Plex server, item, type and revision.
+const plexCache=/^\/local\/mediarr\/cache\/plex_[a-f0-9]{16}_[1-9][0-9]{0,18}_(poster|backdrop)_[a-f0-9]{16}\.jpg$/;
+function cachedPlexImage(entry,field) {
+  const url=entry?.[field];
+  return plexCache.exec(url)?.[1]===(field==='poster'?'poster':'backdrop') &&
+    entry.refs.some(ref=>ref.provider==='plex' && ref.item[field]===url);
+}
 function cinemaArtworkIdentity(value) {
   try {
     const url=new URL(value,location.origin);
@@ -211,22 +218,27 @@ export class CinemaLibraryView extends MediaLibraryView {
     return entries.sort((a,b)=>order.get(entryIdentity(a))-order.get(entryIdentity(b)));
   }
 
-  provisionalArtwork(entry) {
+  provisionalArtwork(entry,field='poster') {
     if(!this.waitingForArtwork || !entry)return false;
+    if(cachedPlexImage(entry,field))return false;
     // Page one may cover only a fraction of the titles shown by the sensors.
     const sources=entry.refs.filter(ref=>['plex','radarr','sonarr'].includes(ref.provider));
     return sources.length>0 && !sources.some(ref=>
       ['plex_full_entity','radarr_full_entity','sonarr_full_entity'].includes(ref.entityKey) &&
-      mediaImage(ref.item.poster)===entry.poster);
+      mediaImage(ref.item[field])===entry[field]);
   }
 
-  poster(entry) {
-    return `<button class="cinema-poster" type="button" data-select-key="${esc(entry.key)}" aria-label="${esc(entry.title)}"><span class="cinema-poster-art">${entry.poster&&!this.provisionalArtwork(entry)?`<img src="${esc(entry.poster)}" alt="" loading="lazy">`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}<span class="cinema-poster-status cinema-status-${entry.stage}" title="${esc(this.status(entry))}">${entry.stage==='ready'?'✓':entry.stage==='waiting'?'◷':'+'}</span>${downloadBadge(entry,this.label.bind(this))}</span><strong>${esc(entry.title)}</strong><small>${esc(entry.year||this.label(entry.kind==='tv'?'Serie':'Film',entry.kind==='tv'?'Series':'Movie'))}</small>${entry.stage==='ready'&&entry.kind==='tv'?`<span class="cinema-episode-status">${esc(seriesEpisodeLabel(entry,this.label.bind(this)))}</span>`:''}</button>`;
+  poster(entry,priority=false) {
+    return `<button class="cinema-poster" type="button" data-select-key="${esc(entry.key)}" aria-label="${esc(entry.title)}"><span class="cinema-poster-art">${entry.poster&&!this.provisionalArtwork(entry)?`<img src="${esc(entry.poster)}" alt="" ${priority?'loading="eager" fetchpriority="high"':'loading="lazy"'}>`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}<span class="cinema-poster-status cinema-status-${entry.stage}" title="${esc(this.status(entry))}">${entry.stage==='ready'?'✓':entry.stage==='waiting'?'◷':'+'}</span>${downloadBadge(entry,this.label.bind(this))}</span><strong>${esc(entry.title)}</strong><small>${esc(entry.year||this.label(entry.kind==='tv'?'Serie':'Film',entry.kind==='tv'?'Series':'Movie'))}</small>${entry.stage==='ready'&&entry.kind==='tv'?`<span class="cinema-episode-status">${esc(seriesEpisodeLabel(entry,this.label.bind(this)))}</span>`:''}</button>`;
   }
 
   rail(name,entries,empty='') {
     const limit=this.railLimits[name]||24;
-    return `<div class="cinema-rail" data-rail="${name}" role="region" aria-label="${esc(name)}">${entries.length?entries.slice(0,limit).map(entry=>this.poster(entry)).join(''):`<p class="cinema-empty">${esc(empty||this.label('Keine passenden Titel.','No matching titles.'))}</p>`}${entries.length>limit?`<button class="cinema-rail-more" type="button" data-more="${name}">${esc(this.label('Mehr anzeigen','Show more'))}</button>`:''}</div>`;
+    this.nextRailPosters ||= new Map();
+    const count=matchMedia('(max-width: 700px)').matches?4:8;
+    this.nextRailPosters.set(name,entries.slice(limit,limit+count)
+      .filter(entry=>entry.poster&&!this.provisionalArtwork(entry)).map(entry=>entry.poster));
+    return `<div class="cinema-rail" data-rail="${name}" role="region" aria-label="${esc(name)}">${entries.length?entries.slice(0,limit).map((entry,i)=>this.poster(entry,name==='library' && i<4 && !navigator.connection?.saveData)).join(''):`<p class="cinema-empty">${esc(empty||this.label('Keine passenden Titel.','No matching titles.'))}</p>`}${entries.length>limit?`<button class="cinema-rail-more" type="button" data-more="${name}">${esc(this.label('Mehr anzeigen','Show more'))}</button>`:''}</div>`;
   }
 
   hasLibraryContent() {
@@ -242,7 +254,7 @@ export class CinemaLibraryView extends MediaLibraryView {
     // After 600 ms the controls become usable, but keep provisional sensor
     // art out of the home rails until confirmed, finished or interrupted.
     if(this.waitingForArtwork && (state.loaded || state.error))this.waitingForArtwork=false;
-    if(this.initialArtworkTimer && (state.groups || !this.waitingForArtwork || this.detailKey || this.input.value.trim())){
+    if(this.initialArtworkTimer && (state.groups || this.entries.some(entry=>cachedPlexImage(entry,'poster')||cachedPlexImage(entry,'banner')) || !this.waitingForArtwork || this.detailKey || this.input.value.trim())){
       clearTimeout(this.initialArtworkTimer);
       this.initialArtworkTimer=null;
     }
@@ -303,12 +315,12 @@ export class CinemaLibraryView extends MediaLibraryView {
     const artwork=[];
     const longest=Math.max(...rails.map(rail=>rail.length));
     for(let i=0;i<longest;i++)for(const rail of rails)if(rail[i])artwork.push(rail[i]);
-    retainMediaBackdrops(this.card,'cinema',artwork.filter(entry=>!this.provisionalArtwork(entry)));
+    retainMediaBackdrops(this.card,'cinema',artwork.filter(entry=>!this.provisionalArtwork(entry,'banner')));
     const options=[['recent',this.label('Zuletzt hinzugefügt','Recently added')],['unwatched',this.label('Noch nicht gesehen','Unwatched')],['started',this.label('Angefangen','Started')]];
     const homeMarkup=`${hero?this.heroMarkup(hero):`<section class="cinema-hero cinema-hero-empty"><div class="cinema-hero-copy"><h1>${esc(this.label('Dein nächster Filmabend','Your next movie night'))}</h1><p>${esc(this.label('Durchsuche Filme und Serien oder lade deine Plex-Mediathek.','Search movies and series or load your Plex library.'))}</p><button type="button" class="cinema-reload">${esc(this.label('Mediathek laden','Load library'))}</button></div></section>`}
       <section class="cinema-library-section"><div class="cinema-section-heading"><h2>${esc(this.label('Aus deiner Mediathek','From your library'))}</h2><div class="cinema-filters"><label><span class="sr-only">${esc(this.label('Auswahl','Selection'))}</span><select class="cinema-selection">${options.map(([key,title])=>`<option value="${key}" ${this.selection===key?'selected':''}>${esc(title)}</option>`).join('')}${this.collections.length?`<optgroup label="Plex">${this.collections.map(c=>`<option value="collection:${esc(c.id)}" ${this.selection==='collection:'+c.id?'selected':''}>${esc(c.title)}</option>`).join('')}</optgroup>`:''}</select></label><label><span class="sr-only">${esc(this.label('Medientyp','Media type'))}</span><select class="cinema-kind">${[['all',this.label('Filme & Serien','Movies & series')],['movie',this.label('Filme','Movies')],['tv',this.label('Serien','Series')]].map(([key,title])=>`<option value="${key}" ${this.kind===key?'selected':''}>${esc(title)}</option>`).join('')}</select></label><label><span class="sr-only">Genre</span><select class="cinema-genre"><option value="">Genre</option>${genres.map(g=>`<option value="${esc(g)}" ${this.genre===g?'selected':''}>${esc(g)}</option>`).join('')}</select></label><label class="cinema-unseen"><input type="checkbox" ${this.unseen||this.selection==='unwatched'?'checked':''} ${this.selection==='unwatched'?'disabled':''}>${esc(this.label('Ungesehen','Unwatched'))}</label></div></div>${this.selection.startsWith('collection:')&&this.collectionLoading?`<p role="status">${esc(this.label('Sammlung wird geladen …','Loading collection …'))}</p>`:this.selection.startsWith('collection:')&&this.collectionError?`<p role="status">${esc(this.label('Plex-Sammlung nicht erreichbar.','Plex collection unavailable.'))}</p>`:''}${this.rail('library',own)}</section>
       <div class="cinema-discovery"><section><div class="cinema-section-heading"><h2>Trending</h2><label><span class="sr-only">${esc(this.label('Zeitraum','Period'))}</span><select class="cinema-period"><option value="week" ${this.period==='week'?'selected':''}>${esc(this.label('Diese Woche','This week'))}</option><option value="day" ${this.period==='day'?'selected':''}>${esc(this.label('Heute','Today'))}</option></select></label></div>${this.rail('trending',trending,this.discoveryLoading?this.label('Trending wird geladen …','Loading trending …'):this.label('Trending momentan nicht verfügbar.','Trending is currently unavailable.'))}</section><section><div class="cinema-section-heading"><h2>${esc(this.label('Für deinen Geschmack','Picked for you'))}</h2><button type="button" class="cinema-account-settings">${esc(this.discovery.account.connected?'TMDB ✓':this.label('TMDB-Konto','TMDB account'))}</button></div>${personal.length?this.rail('personal',personal):this.accountMarkup()}</section></div>
-      <section class="cinema-upcoming"><div class="cinema-section-heading"><h2>${esc(this.label('Demnächst','Coming soon'))}</h2><label><span class="sr-only">${esc(this.label('Kommende Titel','Upcoming titles'))}</span><select class="cinema-upcoming-mode"><option value="tracked" ${this.upcomingMode==='tracked'?'selected':''}>${esc(this.label('Deine vorgemerkten Titel','Your tracked titles'))}</option><option value="all" ${this.upcomingMode==='all'?'selected':''}>${esc(this.label('Kommende Veröffentlichungen','Upcoming releases'))}</option></select></label></div><div class="cinema-upcoming-rail">${upcoming.slice(0,12).map(entry=>`<button type="button" class="cinema-upcoming-card" data-select-key="${esc(entry.key)}"><span>${(entry.banner||entry.poster)&&!this.provisionalArtwork(entry)?`<img src="${esc(entry.banner||entry.poster)}" alt="" loading="lazy">`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}</span><strong>${esc(entry.title)}</strong><small>${esc(this.releaseLabel(entry))}</small></button>`).join('')||`<p class="cinema-empty">${esc(this.label('Keine kommenden Titel in dieser Auswahl.','No upcoming titles in this selection.'))}</p>`}</div></section>
+      <section class="cinema-upcoming"><div class="cinema-section-heading"><h2>${esc(this.label('Demnächst','Coming soon'))}</h2><label><span class="sr-only">${esc(this.label('Kommende Titel','Upcoming titles'))}</span><select class="cinema-upcoming-mode"><option value="tracked" ${this.upcomingMode==='tracked'?'selected':''}>${esc(this.label('Deine vorgemerkten Titel','Your tracked titles'))}</option><option value="all" ${this.upcomingMode==='all'?'selected':''}>${esc(this.label('Kommende Veröffentlichungen','Upcoming releases'))}</option></select></label></div><div class="cinema-upcoming-rail">${upcoming.slice(0,12).map(entry=>`<button type="button" class="cinema-upcoming-card" data-select-key="${esc(entry.key)}"><span>${(entry.banner||entry.poster)&&!this.provisionalArtwork(entry,entry.banner?'banner':'poster')?`<img src="${esc(entry.banner||entry.poster)}" alt="" loading="lazy">`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}</span><strong>${esc(entry.title)}</strong><small>${esc(this.releaseLabel(entry))}</small></button>`).join('')||`<p class="cinema-empty">${esc(this.label('Keine kommenden Titel in dieser Auswahl.','No upcoming titles in this selection.'))}</p>`}</div></section>
       <section class="cinema-downloads"><div class="cinema-section-heading"><h2>${esc(this.label('Wird gerade geladen','Downloading'))}</h2><button type="button" class="cinema-reload">${esc(this.label('Aktualisieren','Refresh'))}</button></div><div class="cinema-download-grid">${downloads.map(entry=>`<button class="cinema-download-item" type="button" data-select-key="${esc(entry.key)}">${entry.poster&&!this.provisionalArtwork(entry)?`<img src="${esc(entry.poster)}" alt="" loading="lazy">`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}<span><strong>${esc(entry.title)}</strong>${downloadBadge(entry,this.label.bind(this))}</span></button>`).join('')||`<p class="cinema-empty">${esc(this.label('Gerade keine aktiven Downloads.','No active downloads.'))}</p>`}</div></section>`;
     const signature=homeMarkup+JSON.stringify([this.waitingForArtwork,hero?.key,mediaBackdropImages(hero),hero?.poster]);
     this.checkArtworkMetadata([hero,...artwork.slice(0,84)]);
@@ -321,7 +333,7 @@ export class CinemaLibraryView extends MediaLibraryView {
     this.bindImages(this.home);
     // Manager lists may have IDs but no cover; enrich only a bounded visible set.
     for(const entry of upcoming.slice(0,12).filter(entry=>!entry.poster))void this.loadMetadata(entry);
-    setMediaBackdrop(this.home.querySelector('.cinema-hero-backdrop'),this.provisionalArtwork(hero)?null:hero,this.card,this.preparedPreview);
+    setMediaBackdrop(this.home.querySelector('.cinema-hero-backdrop'),this.provisionalArtwork(hero,'banner')?null:hero,this.card,this.preparedPreview);
     this.preparedPreview=undefined;
     if(hero && (!hero.banner || hero.banner===hero.poster || hero.item.trailer===undefined))void this.loadMetadata(hero);
   }
@@ -366,7 +378,7 @@ export class CinemaLibraryView extends MediaLibraryView {
       if(event.pointerType==='touch')return;
       this.selectTouchPoster(null);
       if(key===this.heroKey)return;
-      if(this.provisionalArtwork(this.entries.find(item=>item.key===key))){
+      if(this.provisionalArtwork(this.entries.find(item=>item.key===key),'banner')){
         this.heroKey=key;
         this.render();
         return;
@@ -562,6 +574,17 @@ export class CinemaLibraryView extends MediaLibraryView {
     this.moreButton.disabled=this.searching;
     this.moreButton.onclick=()=>{if(visible.length>this.localLimit){this.localLimit+=60;this.renderSearch();}else this.searchCatalog(this.searchPage+1);};
     this.bindImages(this.results);
+    this.nextSearchObserver?.disconnect();
+    this.nextSearchObserver=null;
+    if(visible.length>this.localLimit && window.IntersectionObserver && !navigator.connection?.saveData){
+      const next=visible.slice(this.localLimit,this.localLimit+8).map(entry=>entry.poster).filter(Boolean);
+      const observer=this.nextSearchObserver=new IntersectionObserver(changes=>{
+        if(observer!==this.nextSearchObserver || !changes.some(change=>change.isIntersecting))return;
+        observer.disconnect();
+        this.prepareNextPosters('search',next);
+      },{rootMargin:'800px 0px'});
+      observer.observe(this.moreButton);
+    }
   }
 
   openDetails(key,button) {
@@ -589,6 +612,44 @@ export class CinemaLibraryView extends MediaLibraryView {
       node=node.parentElement||node.getRootNode()?.host;
     }
     return document.scrollingElement;
+  }
+
+  // Keep the actual decoded nodes for the next screenful, even with no HTTP cache.
+  prepareNextPosters(group,urls) {
+    if(navigator.connection?.saveData || !urls.length){
+      this.nextImages?.delete(group);
+      return;
+    }
+    this.nextImages ||= new Map();
+    const previous=this.nextImages.get(group);
+    const images=new Map();
+    this.nextImages.set(group,images);
+    for(const url of new Set(urls)){
+      const img=previous?.get(url)||new Image();
+      images.set(url,img);
+      if(!img.src){
+        img.alt='';
+        img.src=url;
+        img.decode().catch(()=>{
+          const active=this.nextImages?.get(group);
+          if(active?.get(url)===img)active.delete(url);
+        });
+      }
+    }
+  }
+
+  useNextPosters(root,group) {
+    const images=this.nextImages?.get(group);
+    if(!images?.size)return;
+    for(const img of root.querySelectorAll('img')){
+      const url=img.getAttribute('src');
+      const prepared=images.get(url);
+      if(!prepared || img._artBound)continue;
+      images.delete(url);
+      if(prepared.complete && !prepared.naturalWidth)continue;
+      img.replaceWith(prepared);
+    }
+    if(!images.size)this.nextImages.delete(group);
   }
 
   stopPosterLoading() {
@@ -619,10 +680,16 @@ export class CinemaLibraryView extends MediaLibraryView {
           for(const {target:img,isIntersecting:near} of items){
             if(!near)continue;
             posters.unobserve(img);
+            if(img.matches('[data-more]')){
+              this.prepareNextPosters(rail.dataset.rail,this.nextRailPosters.get(rail.dataset.rail)||[]);
+              continue;
+            }
             if(!img.complete)img.loading='eager';
           }
         },{root:rail,rootMargin:'0px '+ahead+' 0px 0px'});
         observers.set(rail,posters);
+        const more=rail.querySelector('[data-more]');
+        if(more)posters.observe(more);
         rail.querySelectorAll('.cinema-poster-art img').forEach(img=>{
           if(!img.complete)posters.observe(img);
         });
@@ -632,7 +699,10 @@ export class CinemaLibraryView extends MediaLibraryView {
   }
 
   bindImages(root) {
-    if(root===this.home)this.watchPosterRails();
+    if(root===this.home){
+      for(const rail of root.querySelectorAll('[data-rail]'))this.useNextPosters(rail,rail.dataset.rail);
+      this.watchPosterRails();
+    }else if(root===this.results)this.useNextPosters(root,'search');
     this.artworkTimers ||= new Set();
     root.querySelectorAll('img').forEach(img=>{
       img.onerror=null;
@@ -653,5 +723,5 @@ export class CinemaLibraryView extends MediaLibraryView {
       img.addEventListener('error',()=>{img._artFailed=true;img.hidden=true;scheduleRetry();});
     });
   }
-  destroy() {clearTimeout(this.initialArtworkTimer);this.stopPosterLoading();clearInterval(this.playbackTimer);this.closeTrailer(true);this.alive=false;for(const timer of this.artworkTimers||[])clearTimeout(timer);this.artworkTimers?.clear();++this.discoveryVersion;++this.collectionVersion;if(this.playerDialog){this.playerDialog.close();this.playerDialog.remove();this.playerDialog=null;}super.destroy();this.card.classList.remove('mediarr-cinema');}
+  destroy() {this.nextSearchObserver?.disconnect();this.nextImages?.clear();clearTimeout(this.initialArtworkTimer);this.stopPosterLoading();clearInterval(this.playbackTimer);this.closeTrailer(true);this.alive=false;for(const timer of this.artworkTimers||[])clearTimeout(timer);this.artworkTimers?.clear();++this.discoveryVersion;++this.collectionVersion;if(this.playerDialog){this.playerDialog.close();this.playerDialog.remove();this.playerDialog=null;}super.destroy();this.card.classList.remove('mediarr-cinema');}
 }
