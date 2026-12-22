@@ -78,6 +78,9 @@ function loadBackdrop(card, url) {
     images.set(url, record);
     return record;
   }
+  const failures=card._failedBackdrops ||= new Map();
+  if(failures.get(url)>Date.now())return {image:{},ready:false,promise:Promise.resolve(false)};
+  failures.delete(url);
   const image = new Image();
   record = {image, ready:false};
   images.set(url, record);
@@ -91,6 +94,10 @@ function loadBackdrop(card, url) {
       image.onload = image.onerror = null;
       record.previewActive = null;
       record.ready = ready;
+      if(!ready && !record.timedOut && url.startsWith('/api/mediarr/library_image/')){
+        failures.set(url,Date.now()+30000);
+        if(failures.size>128)failures.delete(failures.keys().next().value);
+      }
       if (!ready && images.get(url) === record) images.delete(url);
       resolve(ready);
     };

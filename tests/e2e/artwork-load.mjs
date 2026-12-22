@@ -12,6 +12,7 @@ import {chromium} from '../../dev/node_modules/playwright/index.mjs';
 // is cumulative for completed image transfers, not in-flight response bytes.
 // Compare a 45-item sensor with library-only entry and smaller server responses.
 const localPlex=process.env.LOCAL_PLEX==='1';
+const sized=process.env.PLEX_RENDITIONS==='1';
 const small=process.env.SMALL_IMAGES==='1';
 const rotate=process.env.ROTATE_URLS==='1';
 const fast=process.env.FAST_NETWORK==='1';
@@ -26,7 +27,7 @@ const server=createServer((req,res)=>{
   if(modules.has(req.url))return res.writeHead(200,{'Content-Type':'text/javascript'}).end(modules.get(req.url));
   if(req.url.startsWith('/api/mediarr/library_image/')||req.url.startsWith('/local/mediarr/cache/')){
     const art=req.url.split('?')[0].endsWith('/art')||req.url.includes('_backdrop_');
-    return res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'private, max-age=3600'}).end(images[Number(art)]);
+    return res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'private, max-age=3600'}).end(images[req.url.startsWith('/local/')&&sized&&!art?2:Number(art)]);
   }
   res.writeHead(404).end();
 });
@@ -34,7 +35,7 @@ try{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const origin='http://127.0.0.1:'+server.address().port;
   const setup=await browser.newPage();
-  for(const [w,h] of (small?[[240,360],[960,540]]:[[500,750],[1280,720]])){
+  for(const [w,h] of (sized?[[360,540],[1280,720],[500,750]]:small?[[240,360],[960,540]]:[[500,750],[1280,720]])){
     const jpeg=await setup.evaluate(([w,h])=>{
       const c=document.createElement('canvas');c.width=w;c.height=h;
       const ctx=c.getContext('2d'), pixels=ctx.createImageData(w,h);
@@ -49,7 +50,7 @@ try{
     images.push(Buffer.from(jpeg,'base64'));
   }
   await setup.close();
-  console.log(JSON.stringify({rotate,fast,localPlex,small,jpegBytes:images.map(x=>x.length)}));
+  console.log(JSON.stringify({rotate,fast,localPlex,small,sized,jpegBytes:images.map(x=>x.length)}));
   for(const size of [100,1000,5000,10000]){
     const page=await browser.newPage();
     await page.goto(origin);
@@ -74,6 +75,15 @@ try{
     const page=await browser.newPage({viewport:{width,height:900}});
     const session=await page.context().newCDPSession(page);
     await session.send('Network.enable');
+    const active=new Set();
+    let peakRequests=0;
+    page.on('request',req=>{
+      const path=new URL(req.url()).pathname;
+      if(!(/library_image|_poster_/.test(path))||path.endsWith('/art'))return;
+      active.add(req);
+      peakRequests=Math.max(active.size,peakRequests);
+    });
+    for(const event of ['requestfailed','requestfinished'])page.on(event,req=>active.delete(req));
     for(const scenario of ['cold','reload','revisit']){
       const revisit=scenario==='revisit';
       if(!revisit)await page.goto(origin);
@@ -84,6 +94,7 @@ try{
       });
       await session.send('Network.emulateNetworkConditions',{offline:false,latency:fast?0:60,
         downloadThroughput:fast?-1:1500000,uploadThroughput:1500000});
+      peakRequests=active.size;
       const data=await page.evaluate(async ({suffix,revisit,localPlex})=>{
         if(revisit){
           document.body.innerHTML='<section class="mediarr-cinema"><div class="card-content"><div></div></div></section>';
@@ -131,7 +142,12 @@ try{
         const ready=img=>img?.complete&&img.naturalWidth>0;
         const count=innerWidth<700?3:6;
         const banner=()=>card.querySelector('.cinema-hero-backdrop')?.style.backgroundImage;
-        const stats={};
+        const stats={peakCovers:0};
+        const pump=view.pumpCovers.bind(view);
+        view.pumpCovers=()=>{
+          pump();
+          stats.peakCovers=Math.max(stats.peakCovers,view.activeCovers.size);
+        };
         view.mount();
         const loaded=card._fullLibraryState.activeLoad.then(()=>{stats.libraryMs=ms();});
         const painted=wait(()=>banner()?.includes('/1/art') || banner()?.includes('_1_backdrop_')).then(()=>{stats.heroMs=ms();});
@@ -172,10 +188,14 @@ try{
         view.refresh({hassUpdate:true});
         stats.unchangedUpdateMs=Math.round(now()-stats.unchangedUpdateMs);
         view.destroy();
+        stats.pendingAfterDestroy=(view.coverQueue?.size||0)+view.activeCovers.size;
         return stats;
       },{localPlex,suffix:'?v=0123456789abcdef&scope=demo&snapshot='+(rotate?scenario:1),revisit});
+      assert.ok(data.peakCovers>0 && data.peakCovers<=6);
+      assert.equal(data.pendingAfterDestroy,0);
+      assert.equal(data.duplicated,0);
       assert.equal(data.entries,10000);assert.equal(data.calls,revisit?1:100);
-      console.log(JSON.stringify({width,scenario,...data}));
+      console.log(JSON.stringify({width,scenario,peakRequests,...data}));
     }
     await page.close();
   }

@@ -12,8 +12,12 @@
       const local = /^\/local\/mediarr\/cache\/plex_[\da-f]{16}_\d+_(poster|backdrop)_[\da-f]{16}\.jpg$/.exec(url.pathname);
       const library = /^\/api\/mediarr\/library_image\/\d+\/\d+(\/art)?$/.exec(url.pathname);
       if (!local && !library) continue;
+      // Cached responses may replay Server-Timing from an older request.
+      const timing = library && r.transferSize > 0 && r.serverTiming?.find(t => /^mediarr_(plex|memory|disk)$/.test(t.name));
       rows.push({
         startMs: Math.round(r.startTime - started),
+        backend: timing ? timing.name.slice(8) : null,
+        backendMs: timing ? Math.round(timing.duration) : null,
         source: local ? 'sensor' : 'library',
         type: (local ? local[1] === 'backdrop' : library[1]) ? 'banner' : 'cover',
         beforeRequestMs: r.requestStart ? Math.round(r.requestStart - r.startTime) : null,

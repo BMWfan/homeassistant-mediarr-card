@@ -137,3 +137,25 @@ test('fast and warm previews do not request fallback artwork', async t => {
  await new Promise(resolve=>setTimeout(resolve,220));
  assert.deepEqual(requests,['/fast']);
 });
+
+test('failed Plex banners back off per URL, recover and never block new revisions', async t => {
+  const requests=[];
+  const now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  const old=globalThis.Image;
+  globalThis.Image=class {
+    set src(url){requests.push(url);queueMicrotask(()=>this.onerror());}
+  };
+  t.after(()=>{if(old===undefined)delete globalThis.Image;else globalThis.Image=old;});
+  const card={},base='/api/mediarr/library_image/0/1/art?v=';
+  const show=v=>prepareMediaPreview(card,{banner:base+v},()=>true);
+  for(let i=0;i<6;i++)await show(1);
+  assert.deepEqual(requests,[base+1]);
+  await show(2);
+  assert.equal(requests.length,2);
+  Date.now.mock.mockImplementation(()=>now+30001);
+  await show(1);
+  assert.equal(requests.length,3);
+  for(let i=3;i<140;i++)await show(i);
+  assert.equal(card._failedBackdrops.size,128);
+});

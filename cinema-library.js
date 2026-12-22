@@ -43,6 +43,13 @@ function cinemaArtworkIdentity(value) {
     return url.href;
   }catch{return String(value||'');}
 }
+// Only defer our own Plex images. Other providers keep native lazy loading.
+function posterSource(url) {
+  const managed=window.IntersectionObserver && !navigator.connection?.saveData &&
+    (/^\/api\/mediarr\/library_image\//.test(url)||plexCache.test(url));
+  return (managed?'data-cover':'src')+'="'+esc(url)+'"';
+}
+
 // Preserve loaded images, focus and native controls during live HA updates.
 function patchCinemaDOM(target, markup) {
   const template=document.createElement('template');template.innerHTML=markup;
@@ -57,10 +64,19 @@ function patchCinemaDOM(target, markup) {
       }
       if(current.nodeType===Node.TEXT_NODE){if(current.data!==next.data)current.data=next.data;return;}
       if(!(current instanceof Element))return;
-      const sameArtwork=current instanceof HTMLImageElement&&next instanceof HTMLImageElement&&cinemaArtworkIdentity(current.src)===cinemaArtworkIdentity(next.src);
+      const sameArtwork=current instanceof HTMLImageElement&&next instanceof HTMLImageElement&&cinemaArtworkIdentity(current.dataset.cover||current.src)===cinemaArtworkIdentity(next.dataset.cover||next.src);
       const keepDecoded=sameArtwork&&current.complete&&current.naturalWidth>0;
-      if(current instanceof HTMLImageElement&&!sameArtwork){clearTimeout(current._artRetry);current._artRetry=null;current._artAttempts=0;current.hidden=false;}
-      for(const attr of [...current.attributes])if(!next.hasAttribute(attr.name)&&!(attr.name==='style'&&current.matches('.cinema-hero-backdrop,.library-backdrop')))current.removeAttribute(attr.name);
+      const keepSource=keepDecoded || (sameArtwork && current.dataset.cover===next.dataset.cover);
+      if(current instanceof HTMLImageElement&&!keepSource){
+        clearTimeout(current._artRetry);
+        current._artRetry=null;
+        current._artAttempts=0;
+        current._artFailed=false;
+        current._alternate=null;
+        current.hidden=false;
+        current._releaseCover?.();
+      }
+      for(const attr of [...current.attributes])if(!(keepSource&&next.dataset.cover&&attr.name==='src')&&!next.hasAttribute(attr.name)&&!(attr.name==='style'&&current.matches('.cinema-hero-backdrop,.library-backdrop')))current.removeAttribute(attr.name);
       for(const attr of next.attributes)if(!(attr.name==='src'&&keepDecoded)&&current.getAttribute(attr.name)!==attr.value)current.setAttribute(attr.name,attr.value);
       patch(current,next);
       if(current instanceof HTMLInputElement&&current.checked!==next.checked)current.checked=next.checked;
@@ -267,7 +283,7 @@ export class CinemaLibraryView extends MediaLibraryView {
   }
 
   poster(entry,priority=false) {
-    return `<button class="cinema-poster" type="button" data-select-key="${esc(entry.key)}" aria-label="${esc(entry.title)}"><span class="cinema-poster-art">${entry.poster&&!this.provisionalArtwork(entry)?`<img src="${esc(entry.poster)}" alt="" ${priority?'loading="eager" fetchpriority="high"':'loading="lazy"'}>`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}<span class="cinema-poster-status cinema-status-${entry.stage}" title="${esc(this.status(entry))}">${entry.stage==='ready'?'✓':entry.stage==='waiting'?'◷':'+'}</span>${downloadBadge(entry,this.label.bind(this))}</span><strong>${esc(entry.title)}</strong><small>${esc(entry.year||this.label(entry.kind==='tv'?'Serie':'Film',entry.kind==='tv'?'Series':'Movie'))}</small>${entry.stage==='ready'&&entry.kind==='tv'?`<span class="cinema-episode-status">${esc(seriesEpisodeLabel(entry,this.label.bind(this)))}</span>`:''}</button>`;
+    return `<button class="cinema-poster" type="button" data-select-key="${esc(entry.key)}" aria-label="${esc(entry.title)}"><span class="cinema-poster-art">${entry.poster&&!this.provisionalArtwork(entry)?`<img ${posterSource(entry.poster)} alt="" ${priority?'loading="eager" fetchpriority="high"':'loading="lazy"'}>`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}<span class="cinema-poster-status cinema-status-${entry.stage}" title="${esc(this.status(entry))}">${entry.stage==='ready'?'✓':entry.stage==='waiting'?'◷':'+'}</span>${downloadBadge(entry,this.label.bind(this))}</span><strong>${esc(entry.title)}</strong><small>${esc(entry.year||this.label(entry.kind==='tv'?'Serie':'Film',entry.kind==='tv'?'Series':'Movie'))}</small>${entry.stage==='ready'&&entry.kind==='tv'?`<span class="cinema-episode-status">${esc(seriesEpisodeLabel(entry,this.label.bind(this)))}</span>`:''}</button>`;
   }
 
   rail(name,entries,empty='') {
@@ -303,7 +319,14 @@ export class CinemaLibraryView extends MediaLibraryView {
     this.shell.querySelector('.cinema-detail').hidden=!this.detailKey;
     this.shell.querySelector('.cinema-search-results').hidden=!!this.detailKey||!this.input.value.trim();
     this.home.hidden=!!this.detailKey||!!this.input.value.trim();
-    if(this.home.hidden)this.selectTouchPoster(null);
+    if(this.home.hidden){
+      this.selectTouchPoster(null);
+      retainMediaBackdrops(this.card,'cinema',[]);
+    }
+    for(const img of this.coverQueue?.keys()||[]){
+      const search=img._preparedGroup?img._preparedGroup==='search':this.results.contains(img);
+      if(this.detailKey||this.home.hidden!==search)this.coverQueue.delete(img);
+    }
     if(this.detailKey) {
       const entry=this.inheritCollection(this.entries.find(entry=>entry.key===this.detailKey));
       this.checkArtworkMetadata([entry]);
@@ -611,7 +634,7 @@ export class CinemaLibraryView extends MediaLibraryView {
     // Results only show posters. Load full backdrops when opening details.
     this.shell.querySelector('.mediarr-search-status').textContent=`${visible.length} ${this.label('Treffer · Deine Mediathek und neue Titel','matches · Your library and new titles')}`;
     this.searchStatus.textContent=this.searching?this.label('Suche läuft …','Searching …'):this.searchError?this.label('Katalogsuche nicht verfügbar. Treffer aus deinen Daten werden angezeigt.','Catalog search unavailable. Showing matches from your data.'):query.length<2?this.label('Ab zwei Zeichen auch neue Titel finden.','Type at least two characters to find new titles.'):'';
-    const resultsMarkup=visible.slice(0,this.localLimit).map((entry,index)=>`<button type="button" class="cinema-search-result" data-select-key="${esc(entry.key)}"><span class="cinema-result-poster">${entry.poster?`<img loading="lazy" fetchpriority="${index<4?'high':'auto'}" src="${esc(entry.poster)}" alt="">`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}${downloadBadge(entry,this.label.bind(this))}</span><span class="cinema-result-copy"><strong>${esc(entry.title)}</strong><small>${esc([entry.year,entry.kind==='tv'?this.label('Serie','Series'):this.label('Film','Movie'),entry.rating?`★ ${entry.rating}`:''].filter(Boolean).join(' · '))}</small><span>${esc(entry.summary)}</span></span><span class="cinema-availability cinema-availability-${entry.stage}">${esc(this.status(entry))}</span></button>`).join('')||`<p class="cinema-empty">${esc(this.label('Keine passenden Titel gefunden.','No matching titles found.'))}</p>`;
+    const resultsMarkup=visible.slice(0,this.localLimit).map((entry,index)=>`<button type="button" class="cinema-search-result" data-select-key="${esc(entry.key)}"><span class="cinema-result-poster">${entry.poster?`<img loading="lazy" fetchpriority="${index<4?'high':'auto'}" ${posterSource(entry.poster)} alt="">`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}${downloadBadge(entry,this.label.bind(this))}</span><span class="cinema-result-copy"><strong>${esc(entry.title)}</strong><small>${esc([entry.year,entry.kind==='tv'?this.label('Serie','Series'):this.label('Film','Movie'),entry.rating?`★ ${entry.rating}`:''].filter(Boolean).join(' · '))}</small><span>${esc(entry.summary)}</span></span><span class="cinema-availability cinema-availability-${entry.stage}">${esc(this.status(entry))}</span></button>`).join('')||`<p class="cinema-empty">${esc(this.label('Keine passenden Titel gefunden.','No matching titles found.'))}</p>`;
     if(this.resultsMarkup!==resultsMarkup){patchCinemaDOM(this.results,resultsMarkup);this.resultsMarkup=resultsMarkup;}
     this.results.querySelectorAll('[data-select-key]').forEach(button=>button.onclick=()=>this.openDetails(button.dataset.selectKey,button));
     this.moreButton.hidden=visible.length<=this.localLimit && this.searchPage>=this.totalPages;
@@ -658,8 +681,79 @@ export class CinemaLibraryView extends MediaLibraryView {
     return document.scrollingElement;
   }
 
+  // Reserve two of six cover slots for newly visible posters while warming
+  // nearby rows. Queue DOM nodes, never a catalogue of signed URLs.
+  queueCover(img,priority,valid=()=>img.isConnected) {
+    if(this.alive===false||img.hasAttribute('src')||!img.dataset.cover)return;
+    const queue=this.coverQueue ||= new Map();
+    queue.set(img,{priority,valid});
+    this.pumpCovers();
+  }
+
+  pumpCovers() {
+    this.activeCovers ||= new Set();
+    if(this.alive===false || this.pumping)return;
+    this.pumping=true;
+    try {
+      const tasks=[...(this.coverQueue||[])].sort((a,b)=>a[1].priority-b[1].priority);
+      for(const [img,{priority,valid}] of tasks){
+        if(!valid()||img.hasAttribute('src')||!img.dataset.cover){this.coverQueue.delete(img);continue;}
+        if(this.activeCovers.size>=(priority===0?6:4))break;
+        this.coverQueue.delete(img);
+        this.activeCovers.add(img);
+        const release=()=>{
+          clearTimeout(timer);
+          img.removeEventListener('load',release);
+          img.removeEventListener('error',release);
+          delete img._releaseCover;
+          this.activeCovers.delete(img);
+          this.pumpCovers();
+        };
+        img._releaseCover=release;
+        const timer=setTimeout(()=>{
+          if(!img.complete){
+            img.removeAttribute('src');
+            img.dispatchEvent(new Event('error'));
+          }
+          release();
+        },15000);
+        img.addEventListener('load',release);
+        img.addEventListener('error',release);
+        img.loading='eager';
+        img.fetchPriority=priority===0?'high':'low';
+        img.src=img._alternate||img.dataset.cover;
+        if(img._preparedGroup){
+          img.decode().catch(()=>{
+            const active=this.nextImages?.get(img._preparedGroup);
+            if(active?.get(img.dataset.cover)===img)active.delete(img.dataset.cover);
+          });
+        }
+      }
+    } finally { this.pumping=false; }
+  }
+
+  watchCovers(root) {
+    if(!window.IntersectionObserver)return;
+    const search=root===this.results;
+    const name=search?'resultCovers':'railCovers';
+    this[name]?.disconnect();
+    const observer=this[name]=new IntersectionObserver(changes=>{
+      if(this[name]!==observer)return;
+      for(const {target:img,isIntersecting} of changes){
+        if(isIntersecting){
+          if(img._releaseCover)img.fetchPriority='high';
+          this.queueCover(img,0);
+        }else if(search)this.coverQueue?.delete(img);
+      }
+    },{rootMargin:search?'250px 0px':'0px'});
+    for(const img of root.querySelectorAll('img[data-cover]')){
+      if(img.getAttribute('fetchpriority')==='high')this.queueCover(img,0);
+      if(!img.hasAttribute('src')||img._releaseCover)observer.observe(img);
+    }
+  }
+
   // Keep the actual decoded nodes for the next screenful, even with no HTTP cache.
-  prepareNextPosters(group,urls) {
+  prepareNextPosters(group,urls,atEdge=false) {
     if(navigator.connection?.saveData || !urls.length){
       this.nextImages?.delete(group);
       return;
@@ -673,11 +767,9 @@ export class CinemaLibraryView extends MediaLibraryView {
       images.set(url,img);
       if(!img.src){
         img.alt='';
-        img.src=url;
-        img.decode().catch(()=>{
-          const active=this.nextImages?.get(group);
-          if(active?.get(url)===img)active.delete(url);
-        });
+        img.dataset.cover=url;
+        img._preparedGroup=group;
+        this.queueCover(img,atEdge?0:2,()=>this.nextImages?.get(group)?.get(url)===img);
       }
     }
   }
@@ -686,17 +778,22 @@ export class CinemaLibraryView extends MediaLibraryView {
     const images=this.nextImages?.get(group);
     if(!images?.size)return;
     for(const img of root.querySelectorAll('img')){
-      const url=img.getAttribute('src');
+      const url=img.dataset.cover||img.getAttribute('src');
       const prepared=images.get(url);
       if(!prepared || img._artBound)continue;
       images.delete(url);
-      if(prepared.complete && !prepared.naturalWidth)continue;
+      if(!prepared.src || (prepared.complete && !prepared.naturalWidth))continue;
+      delete prepared._preparedGroup;
+      if(!img.dataset.cover)delete prepared.dataset.cover;
       img.replaceWith(prepared);
     }
     if(!images.size)this.nextImages.delete(group);
   }
 
   stopPosterLoading() {
+    this.railCovers?.disconnect();
+    this.railCovers=null;
+    clearTimeout(this.bannerDelay);
     this.bannerObserver?.disconnect();
     this.bannerObserver=null;
     this.railObserver?.disconnect();
@@ -707,6 +804,7 @@ export class CinemaLibraryView extends MediaLibraryView {
 
   watchPosterRails() {
     this.stopPosterLoading();
+    this.watchCovers(this.home);
     if(!window.IntersectionObserver || navigator.connection?.saveData){
       retainMediaBackdrops(this.card,'cinema',[]);
       return;
@@ -722,7 +820,22 @@ export class CinemaLibraryView extends MediaLibraryView {
       }
       const keys=new Set([...visible].map(button=>button.dataset.selectKey));
       const entries=this.entries.filter(entry=>keys.has(entry.key)&&!this.provisionalArtwork(entry,'banner'));
-      retainMediaBackdrops(this.card,'cinema',entries);
+      clearTimeout(this.bannerDelay);
+      retainMediaBackdrops(this.card,'cinema',[]);
+      const warm=()=>{
+        if(this.bannerObserver!==banners||this.home.hidden)return;
+        const expanding=[...(this.nextImages?.values()||[])].some(group=>
+          [...group.values()].some(img=>img._releaseCover && img.fetchPriority==='high'));
+        if(expanding || [...visible].some(node=>{
+          const img=node.querySelector('img');
+          return img?._releaseCover || this.coverQueue?.has(img);
+        })){
+          this.bannerDelay=setTimeout(warm,80);
+          return;
+        }
+        retainMediaBackdrops(this.card,'cinema',entries);
+      };
+      this.bannerDelay=setTimeout(warm,100);
     });
     this.home.querySelectorAll('.cinema-poster,.cinema-upcoming-card').forEach(button=>banners.observe(button));
     // A rail clips its children horizontally. Observe the rail in the page
@@ -732,29 +845,42 @@ export class CinemaLibraryView extends MediaLibraryView {
       if(this.railObserver!==rows)return;
       for(const {target:rail,isIntersecting} of changes){
         if(!isIntersecting){
+          for(const img of rail.querySelectorAll('img[data-cover]'))this.coverQueue?.delete(img);
           observers.get(rail)?.disconnect();
           observers.delete(rail);
           continue;
         }
         // Phones show fewer than three posters at once, desktops up to six.
-        const ahead=matchMedia('(max-width: 700px)').matches?'300%':'200%';
+        const mobile=matchMedia('(max-width: 700px)').matches;
+        const ahead=mobile?'300%':'200%';
         const posters=new IntersectionObserver(items=>{
           if(observers.get(rail)!==posters)return;
+          // The More button takes a poster slot. A rapid jump to the end
+          // should also prepare the partly clipped poster beside this screen.
+          if(rail.scrollLeft>0 && rail.scrollWidth-rail.clientWidth-rail.scrollLeft<4){
+            const last=[...rail.querySelectorAll('.cinema-poster-art img[data-cover]')].slice(mobile?-3:-6);
+            for(const img of last)this.queueCover(img,0);
+          }
           for(const {target:img,isIntersecting:near} of items){
-            if(!near)continue;
+            if(!near){this.coverQueue?.delete(img);continue;}
+            if(img.dataset.cover){
+              if(!this.coverQueue?.has(img))this.queueCover(img,1);
+              continue;
+            }
             posters.unobserve(img);
             if(img.matches('[data-more]')){
-              this.prepareNextPosters(rail.dataset.rail,this.nextRailPosters.get(rail.dataset.rail)||[]);
+              const atEdge=rail.scrollWidth-rail.clientWidth-rail.scrollLeft<4;
+              this.prepareNextPosters(rail.dataset.rail,this.nextRailPosters.get(rail.dataset.rail)||[],atEdge);
               continue;
             }
             if(!img.complete)img.loading='eager';
           }
-        },{root:rail,rootMargin:'0px '+ahead+' 0px 0px'});
+        },{root:rail,rootMargin:'0px '+ahead+' 0px 40%'});
         observers.set(rail,posters);
         const more=rail.querySelector('[data-more]');
         if(more)posters.observe(more);
         rail.querySelectorAll('.cinema-poster-art img').forEach(img=>{
-          if(!img.complete)posters.observe(img);
+          if(!img.complete||img.dataset.cover)posters.observe(img);
         });
       }
     },{rootMargin:'120px 0px'});
@@ -765,7 +891,10 @@ export class CinemaLibraryView extends MediaLibraryView {
     if(root===this.home){
       for(const rail of root.querySelectorAll('[data-rail]'))this.useNextPosters(rail,rail.dataset.rail);
       this.watchPosterRails();
-    }else if(root===this.results)this.useNextPosters(root,'search');
+    }else if(root===this.results){
+      this.useNextPosters(root,'search');
+      this.watchCovers(root);
+    }
     this.artworkTimers ||= new Set();
     root.querySelectorAll('img').forEach(img=>{
       img.onerror=null;
@@ -775,11 +904,29 @@ export class CinemaLibraryView extends MediaLibraryView {
         clearTimeout(img._artRetry);
         this.artworkTimers.delete(img._artRetry);
         img._artRetry=null;
-        img.src=alternate;
+        if(img.dataset.cover){
+          img._alternate=alternate;
+          img.removeAttribute('src');
+          img.hidden=false;
+          // Finish dispatching the original error before installing listeners
+          // for the replacement. Both images consume the same queue budget.
+          queueMicrotask(()=>this.queueCover(img,0));
+        }else img.src=alternate;
         return true;
       };
       if(img._artBound){
-        if(img._artFailed)fallback();
+        if(img._artFailed){
+          const renewed=this.localArtwork?.get(img.dataset.cover);
+          if(renewed&&img._alternate&&img._alternate!==renewed){
+            clearTimeout(img._artRetry);
+            this.artworkTimers.delete(img._artRetry);
+            img._artRetry=null;
+            img._alternate=renewed;
+            img.removeAttribute('src');
+            img.hidden=false;
+            this.queueCover(img,0);
+          }else fallback();
+        }
         return;
       }
       img._artBound=true;
@@ -791,12 +938,24 @@ export class CinemaLibraryView extends MediaLibraryView {
         img._artRetry=setTimeout(()=>{
           this.artworkTimers.delete(img._artRetry);img._artRetry=null;
           if(!this.alive||!img.isConnected)return;
-          if(document.visibilityState==='visible')img.src=img.getAttribute('src');else scheduleRetry();
+          if(document.visibilityState!=='visible'||img.parentElement?.closest('[hidden]'))return scheduleRetry();
+          if(img.dataset.cover){
+            img.hidden=false;
+            img._alternate=this.localArtwork?.get(img.dataset.cover)||null;
+            img.removeAttribute('src');
+            this.queueCover(img,1);
+          }else img.src=img.getAttribute('src');
         },delay);
         this.artworkTimers.add(img._artRetry);
       };
       img.addEventListener('error',()=>{img._artFailed=true;if(fallback())return;img.hidden=true;scheduleRetry();});
     });
   }
-  destroy() {this.nextSearchObserver?.disconnect();this.nextImages?.clear();clearTimeout(this.initialArtworkTimer);this.stopPosterLoading();retainMediaBackdrops(this.card,'cinema',[]);clearInterval(this.playbackTimer);this.closeTrailer(true);this.alive=false;for(const timer of this.artworkTimers||[])clearTimeout(timer);this.artworkTimers?.clear();++this.discoveryVersion;++this.collectionVersion;if(this.playerDialog){this.playerDialog.close();this.playerDialog.remove();this.playerDialog=null;}super.destroy();this.card.classList.remove('mediarr-cinema');}
+  destroy() {
+    this.alive=false;
+    this.coverQueue?.clear();
+    this.resultCovers?.disconnect();
+    this.resultCovers=null;
+    for(const img of this.activeCovers||[])img._releaseCover?.();
+    this.nextSearchObserver?.disconnect();this.nextImages?.clear();clearTimeout(this.initialArtworkTimer);this.stopPosterLoading();retainMediaBackdrops(this.card,'cinema',[]);clearInterval(this.playbackTimer);this.closeTrailer(true);for(const timer of this.artworkTimers||[])clearTimeout(timer);this.artworkTimers?.clear();++this.discoveryVersion;++this.collectionVersion;if(this.playerDialog){this.playerDialog.close();this.playerDialog.remove();this.playerDialog=null;}super.destroy();this.card.classList.remove('mediarr-cinema');}
 }

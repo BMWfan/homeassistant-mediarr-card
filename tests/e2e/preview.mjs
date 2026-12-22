@@ -346,6 +346,24 @@ try {
     delete navigator.connection.saveData;
     if(view.nextImages.has('library'))throw Error('data saver enabled during preload');
   });
+  // Same image, renewed grant. Failed nodes must use the new source immediately.
+  await page.route('https://preview.invalid/api/mediarr/library_image/grant/**',route=>
+    route.request().url().endsWith('expired') ? route.fulfill({status:403,body:''}) :
+      route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="150"/>'}));
+  await home.evaluate(el=>{
+    const view=el.view;
+    view.input.value='Title 59';
+    view.entries.find(e=>e.key==='59').poster='/api/mediarr/library_image/grant/59?v=1&authSig=expired';
+    view.renderSearch();
+  });
+  await home.locator('.cinema-result-poster img[hidden]').waitFor({state:'attached'});
+  await home.evaluate(el=>{
+    const view=el.view;
+    view.entries.find(e=>e.key==='59').poster='/api/mediarr/library_image/grant/59?v=1&authSig=renewed';
+    view.renderSearch();
+  });
+  await page.waitForFunction(()=>document.querySelector('main').shadowRoot.querySelector('.cinema-result-poster img').naturalWidth>0,null,{timeout:3500});
+  assert.match(await resultImages.first().getAttribute('src'),/renewed$/);
   // The next screenful should already have pixels when the user expands.
   for(const width of [390,1440]){
     await page.setViewportSize({width,height:820});
