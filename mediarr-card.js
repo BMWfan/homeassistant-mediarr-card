@@ -1947,11 +1947,24 @@ class CinemaLibraryView extends MediaLibraryView {
     return document.scrollingElement;
   }
 
-  // Reserve two of six cover slots for newly visible posters while warming
-  // nearby rows. Queue DOM nodes, never a catalogue of signed URLs.
+  // Reserve two slots for newly visible posters. Use observed library image
+  // load times as feedback, never rapid hits on the local sensor files.
+  recordCoverTime(ms) {
+    this.slowCovers=ms>=1200?(this.slowCovers||0)+1:0;
+    this.fastCovers=ms<=450?(this.fastCovers||0)+1:0;
+    if(this.slowCovers>=3){
+      this.libraryLimit=Math.max(3,(this.libraryLimit||6)-1);
+      this.slowCovers=0;
+    }else if(this.fastCovers>=6){
+      this.libraryLimit=Math.min(6,(this.libraryLimit||6)+1);
+      this.fastCovers=0;
+    }
+  }
+
   queueCover(img,priority,valid=()=>img.isConnected) {
     if(this.alive===false||img.hasAttribute('src')||!img.dataset.cover)return;
     const queue=this.coverQueue ||= new Map();
+    if((queue.get(img)?.priority??Infinity)<=priority)return;
     queue.set(img,{priority,valid});
     this.pumpCovers();
   }
@@ -1964,10 +1977,16 @@ class CinemaLibraryView extends MediaLibraryView {
       const tasks=[...(this.coverQueue||[])].sort((a,b)=>a[1].priority-b[1].priority);
       for(const [img,{priority,valid}] of tasks){
         if(!valid()||img.hasAttribute('src')||!img.dataset.cover){this.coverQueue.delete(img);continue;}
-        if(this.activeCovers.size>=(priority===0?6:4))break;
+        const library=(img._alternate||img.dataset.cover).startsWith('/api/mediarr/library_image/');
+        const limit=library?(this.libraryLimit||6):6;
+        // A speculative local image must not jump past a blocked visible one.
+        const urgent=priority===0 || (priority===0.5 && limit===6);
+        if(this.activeCovers.size>=limit-(urgent?0:2))break;
         this.coverQueue.delete(img);
         this.activeCovers.add(img);
-        const release=()=>{
+        const started=performance.now();
+        const release=event=>{
+          if(library && event?.type==='load')this.recordCoverTime(performance.now()-started);
           clearTimeout(timer);
           img.removeEventListener('load',release);
           img.removeEventListener('error',release);
@@ -1986,7 +2005,7 @@ class CinemaLibraryView extends MediaLibraryView {
         img.addEventListener('load',release);
         img.addEventListener('error',release);
         img.loading='eager';
-        img.fetchPriority=priority===0?'high':'low';
+        img.fetchPriority=urgent?'high':'low';
         img.src=img._alternate||img.dataset.cover;
         if(img._preparedGroup){
           img.decode().catch(()=>{
@@ -2003,18 +2022,34 @@ class CinemaLibraryView extends MediaLibraryView {
     const search=root===this.results;
     const name=search?'resultCovers':'railCovers';
     this[name]?.disconnect();
+    if(search){
+      this.nearResults?.disconnect();
+      const near=this.nearResults=new IntersectionObserver(changes=>{
+        if(this.nearResults!==near)return;
+        for(const {target:img,isIntersecting} of changes){
+          if(isIntersecting)this.queueCover(img,1);
+          else this.coverQueue?.delete(img);
+        }
+      },{rootMargin:'250px 0px'});
+    }
     const observer=this[name]=new IntersectionObserver(changes=>{
       if(this[name]!==observer)return;
       for(const {target:img,isIntersecting} of changes){
         if(isIntersecting){
           if(img._releaseCover)img.fetchPriority='high';
           this.queueCover(img,0);
-        }else if(search)this.coverQueue?.delete(img);
+        }else if(this.coverQueue?.get(img)?.priority===0){
+          this.coverQueue.get(img).priority=1;
+        }
       }
-    },{rootMargin:search?'250px 0px':'0px'});
+      this.pumpCovers();
+    });
     for(const img of root.querySelectorAll('img[data-cover]')){
       if(img.getAttribute('fetchpriority')==='high')this.queueCover(img,0);
-      if(!img.hasAttribute('src')||img._releaseCover)observer.observe(img);
+      if(!img.hasAttribute('src')||img._releaseCover){
+        observer.observe(img);
+        if(search)this.nearResults.observe(img);
+      }
     }
   }
 
@@ -2035,7 +2070,8 @@ class CinemaLibraryView extends MediaLibraryView {
         img.alt='';
         img.dataset.cover=url;
         img._preparedGroup=group;
-        this.queueCover(img,atEdge?0:2,()=>this.nextImages?.get(group)?.get(url)===img);
+        img._nearEdge=atEdge;
+        this.queueCover(img,atEdge && (this.libraryLimit||6)===6 ? 0.5 : 2,()=>this.nextImages?.get(group)?.get(url)===img);
       }
     }
   }
@@ -2091,7 +2127,7 @@ class CinemaLibraryView extends MediaLibraryView {
       const warm=()=>{
         if(this.bannerObserver!==banners||this.home.hidden)return;
         const expanding=[...(this.nextImages?.values()||[])].some(group=>
-          [...group.values()].some(img=>img._releaseCover && img.fetchPriority==='high'));
+          [...group.values()].some(img=>img._releaseCover && img._nearEdge));
         if(expanding || [...visible].some(node=>{
           const img=node.querySelector('img');
           return img?._releaseCover || this.coverQueue?.has(img);
@@ -2220,6 +2256,8 @@ class CinemaLibraryView extends MediaLibraryView {
   destroy() {
     this.alive=false;
     this.coverQueue?.clear();
+    this.nearResults?.disconnect();
+    this.nearResults=null;
     this.resultCovers?.disconnect();
     this.resultCovers=null;
     for(const img of this.activeCovers||[])img._releaseCover?.();

@@ -93,3 +93,44 @@ test('reuse a sensor image only for the same Plex item, artwork type and image r
   assert.equal(view.entries[0].banner,item.banner);
   assert.equal(view.localArtwork.size,0);
 });
+
+test('slow library traffic leaves room for visible covers and recovers gradually',()=>{
+  const view=Object.create(CinemaLibraryView.prototype);
+  const started=[];
+  const image=n=>{
+    const img=new EventTarget();
+    img.dataset={cover:'/api/mediarr/library_image/0/'+n};
+    img.isConnected=true;
+    img.hasAttribute=()=>!!img.started;
+    return Object.defineProperty(img,'src',{set(){img.started=true;started.push(n);}});
+  };
+  const pics=Array.from({length:8},(_,n)=>image(n));
+  for(let i=0;i<12;i++)view.recordCoverTime(1600);
+  assert.equal(view.libraryLimit,3);
+  try{
+    for(const img of pics.slice(0,5))view.queueCover(img,2);
+    assert.deepEqual(started,[0]);
+    view.queueCover(pics[4],0);
+    view.queueCover(pics[5],0);
+    view.queueCover(pics[6],0);
+    view.queueCover(pics[6],2);
+    pics[7].dataset.cover='/local/mediarr/cache/poster.jpg';
+    view.queueCover(pics[7],1);
+    assert.deepEqual(started,[0,4,5]);
+    pics[7].isConnected=false;
+    pics[0].dispatchEvent(new Event('load'));
+    assert.deepEqual(started,[0,4,5,6]);
+    assert.equal(pics[6].fetchPriority,'high');
+    view.queueCover(pics[1],0.5);
+    pics[4].dispatchEvent(new Event('load'));
+    assert.equal(pics[1].started,undefined,'a queued expansion must respect a reduced limit');
+    pics[2].isConnected=false;
+    for(let i=0;i<24;i++)view.recordCoverTime(110);
+    assert.equal(view.libraryLimit,6);
+    view.pumpCovers();
+    assert.deepEqual(started,[0,4,5,6,1,3]);
+  }finally{
+    view.alive=false;
+    for(const img of view.activeCovers)img._releaseCover();
+  }
+});
