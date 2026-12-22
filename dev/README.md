@@ -98,3 +98,19 @@ bounded DOM rendering and progress updates on both large and compact posters.
 Production Plex/Radarr/Sonarr connectivity and personal TMDB account authorization
 are outside these browser tests. Backend tests exercise source transports with
 fixtures; real-HA command-registration/authentication is also smoke-tested locally.
+
+### Optional visible library timing (#92)
+
+Run the contents of [artwork-timings.js](artwork-timings.js) in the dashboard
+tab before opening Mediarr. Click the intended view once, keep the tab visible
+and wait 45 seconds without scrolling. No extra images are requested.
+The separate JSON object with `row` precedes the existing resource array.
+Only use `complete` rows with a consistent count. `last_click` starts at the
+last click before detection. Without a click the origin is `rail`, which
+excludes navigation. `railMs`, `firstMs` and `rowMs` are relative to that origin.
+`afterRailMs` includes the queue from rail detection to all horizontally
+visible poster slots having loaded images. Missing covers stay incomplete.
+Row replacement or interruption invalidates the run. Detection polls for the
+rail every 75 ms and then samples image readiness on animation frames.
+This is not a GPU paint timestamp. Compare equal viewport sizes and repeat
+with both cold and warm caches. Keep real data private.
