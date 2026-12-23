@@ -681,20 +681,6 @@ export class CinemaLibraryView extends MediaLibraryView {
     return document.scrollingElement;
   }
 
-  // Reserve two slots for newly visible posters. Use observed library image
-  // load times as feedback, never rapid hits on the local sensor files.
-  recordCoverTime(ms) {
-    this.slowCovers=ms>=1200?(this.slowCovers||0)+1:0;
-    this.fastCovers=ms<=450?(this.fastCovers||0)+1:0;
-    if(this.slowCovers>=3){
-      this.libraryLimit=Math.max(3,(this.libraryLimit||6)-1);
-      this.slowCovers=0;
-    }else if(this.fastCovers>=6){
-      this.libraryLimit=Math.min(6,(this.libraryLimit||6)+1);
-      this.fastCovers=0;
-    }
-  }
-
   queueCover(img,priority,valid=()=>img.isConnected) {
     if(this.alive===false||img.hasAttribute('src')||!img.dataset.cover)return;
     const queue=this.coverQueue ||= new Map();
@@ -711,21 +697,20 @@ export class CinemaLibraryView extends MediaLibraryView {
       const tasks=[...(this.coverQueue||[])].sort((a,b)=>a[1].priority-b[1].priority);
       for(const [img,{priority,valid}] of tasks){
         if(!valid()||img.hasAttribute('src')||!img.dataset.cover){this.coverQueue.delete(img);continue;}
-        const library=(img._alternate||img.dataset.cover).startsWith('/api/mediarr/library_image/');
-        const limit=library?(this.libraryLimit||6):6;
-        // A speculative local image must not jump past a blocked visible one.
-        const urgent=priority===0 || (priority===0.5 && limit===6);
-        if(this.activeCovers.size>=limit-(urgent?0:2))break;
+        // A slow response already includes any backend queue time. Avoid
+        // applying a second backoff and keep two slots for visible covers.
+        const urgent=priority<=0.5;
+        if(this.activeCovers.size>=6)break;
+        if(priority>0 && this.prefetchCount>=4)break;
+        if(priority>0)this.prefetchCount=(this.prefetchCount||0)+1;
         this.coverQueue.delete(img);
         this.activeCovers.add(img);
-        const started=performance.now();
-        const release=event=>{
-          if(library && event?.type==='load')this.recordCoverTime(performance.now()-started);
+        const release=()=>{
           clearTimeout(timer);
           img.removeEventListener('load',release);
           img.removeEventListener('error',release);
           delete img._releaseCover;
-          this.activeCovers.delete(img);
+          if(this.activeCovers.delete(img) && priority>0)this.prefetchCount--;
           this.pumpCovers();
         };
         img._releaseCover=release;
@@ -805,7 +790,7 @@ export class CinemaLibraryView extends MediaLibraryView {
         img.dataset.cover=url;
         img._preparedGroup=group;
         img._nearEdge=atEdge;
-        this.queueCover(img,atEdge && (this.libraryLimit||6)===6 ? 0.5 : 2,()=>this.nextImages?.get(group)?.get(url)===img);
+        this.queueCover(img,atEdge ? 0.5 : 2,()=>this.nextImages?.get(group)?.get(url)===img);
       }
     }
   }

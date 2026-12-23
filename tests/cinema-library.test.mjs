@@ -94,7 +94,7 @@ test('reuse a sensor image only for the same Plex item, artwork type and image r
   assert.equal(view.localArtwork.size,0);
 });
 
-test('slow library traffic leaves room for visible covers and recovers gradually',()=>{
+test('slow library traffic keeps four prefetch slots and two for visible covers',()=>{
   const view=Object.create(CinemaLibraryView.prototype);
   const started=[];
   const image=n=>{
@@ -105,31 +105,43 @@ test('slow library traffic leaves room for visible covers and recovers gradually
     return Object.defineProperty(img,'src',{set(){img.started=true;started.push(n);}});
   };
   const pics=Array.from({length:8},(_,n)=>image(n));
-  for(let i=0;i<12;i++)view.recordCoverTime(1600);
-  assert.equal(view.libraryLimit,3);
+  const old=performance.now;
+  let clock=0;
+  Object.defineProperty(performance,'now',{configurable:true,value:()=>clock});
   try{
+    for(let i=0;i<12;i++){
+      const slow=image(-1);
+      view.queueCover(slow,0);
+      clock+=1600;
+      slow.dispatchEvent(new Event('load'));
+    }
+    started.length=0;
     for(const img of pics.slice(0,5))view.queueCover(img,2);
-    assert.deepEqual(started,[0]);
-    view.queueCover(pics[4],0);
+    assert.deepEqual(started,[0,1,2,3]);
+    view.queueCover(pics[4],0.5);
+    const edge=image(8);
+    view.queueCover(edge,0.5);
+    assert.deepEqual(started,[0,1,2,3]);
     view.queueCover(pics[5],0);
     view.queueCover(pics[6],0);
     view.queueCover(pics[6],2);
     pics[7].dataset.cover='/local/mediarr/cache/poster.jpg';
     view.queueCover(pics[7],1);
-    assert.deepEqual(started,[0,4,5]);
-    pics[7].isConnected=false;
+    assert.deepEqual(started,[0,1,2,3,5,6]);
     pics[0].dispatchEvent(new Event('load'));
-    assert.deepEqual(started,[0,4,5,6]);
+    assert.deepEqual(started,[0,1,2,3,5,6,4]);
+    assert.equal(view.prefetchCount,4);
+    assert.equal(pics[4].fetchPriority,'high');
+    edge.isConnected=false;
     assert.equal(pics[6].fetchPriority,'high');
-    view.queueCover(pics[1],0.5);
-    pics[4].dispatchEvent(new Event('load'));
-    assert.equal(pics[1].started,undefined,'a queued expansion must respect a reduced limit');
-    pics[2].isConnected=false;
-    for(let i=0;i<24;i++)view.recordCoverTime(110);
-    assert.equal(view.libraryLimit,6);
-    view.pumpCovers();
-    assert.deepEqual(started,[0,4,5,6,1,3]);
+    pics[7].isConnected=false;
+    for(const img of pics.slice(1,7))img.dispatchEvent(new Event('load'));
+    assert.equal(pics[7].started,undefined);
+    assert.equal(view.activeCovers.size,0);
+    assert.equal(view.prefetchCount,0);
   }finally{
+    delete performance.now;
+    assert.equal(performance.now,old);
     view.alive=false;
     for(const img of view.activeCovers)img._releaseCover();
   }
