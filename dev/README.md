@@ -114,3 +114,12 @@ Row replacement or interruption invalidates the run. Detection polls for the
 rail every 75 ms and then samples image readiness on animation frames.
 This is not a GPU paint timestamp. Compare equal viewport sizes and repeat
 with both cold and warm caches. Keep real data private.
+
+### Browser test image
+
+CI builds `dev/Dockerfile.playwright` from the installed, lockfile-pinned
+Playwright version. The image explicitly includes Python 3 for onboarding,
+release tests and the HACS test launched by Node. Both hosted PR checks and
+the rootless runner verify Python imports and the matching Chromium executable
+and run the HACS bundle tests offline before starting Home Assistant. The rootless runner uses that same
+image for the full suite. Local `bash dev/test.sh` still uses host tools.
