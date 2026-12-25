@@ -52,7 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           git rev-parse HEAD > dev/.runtime/test-commit.txt
-          docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml exec -T homeassistant python -c "import json; from importlib.metadata import version; from homeassistant.const import __version__; assert __version__ == '2026.11.1', __version__; print(json.dumps({'core': __version__, 'frontend': version('home-assistant-frontend')}))" > dev/.runtime/ha-version.json
+          docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml exec -T homeassistant python -c "import json; from importlib.metadata import version; from homeassistant.const import __version__; assert __version__ == '2026.12.3', __version__; print(json.dumps({'core': __version__, 'frontend': version('home-assistant-frontend')}))" > dev/.runtime/ha-version.json
           docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml exec -T homeassistant python -m homeassistant --script check_config --config /config
           ha="$(docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml ps -q homeassistant)"
           test -n "$ha"
@@ -70,7 +70,7 @@ jobs:
         run: |
           git rev-parse HEAD > dev/.runtime/test-commit.txt
           docker compose -p mediarr-card-dev -f dev/compose.yaml exec -T homeassistant \
-            python -c "import json; from importlib.metadata import version; from homeassistant.const import __version__; assert __version__ == '2026.11.1', __version__; print(json.dumps({'core': __version__, 'frontend': version('home-assistant-frontend')}))" \
+            python -c "import json; from importlib.metadata import version; from homeassistant.const import __version__; assert __version__ == '2026.12.3', __version__; print(json.dumps({'core': __version__, 'frontend': version('home-assistant-frontend')}))" \
             > dev/.runtime/ha-version.json
           node -e "const {chromium}=require('./dev/node_modules/playwright'); const {execFileSync}=require('node:child_process'); console.log(JSON.stringify({node:process.version,playwright:require('./dev/node_modules/playwright/package.json').version,chromium:execFileSync(process.env.CHROMIUM_PATH || chromium.executablePath(),['--version'],{encoding:'utf8'}).trim()}))" \
             > dev/.runtime/browser-version.json
