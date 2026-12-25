@@ -1,6 +1,6 @@
 # Local Home Assistant development
 
-This disposable Home Assistant Core 2026.11.1 instance runs the real frontend
+This disposable Home Assistant Core 2026.12.3 instance runs the real frontend
 with a locally built Mediarr card, synthetic sensors and a YAML dashboard.
 It does not connect to production or need Plex, Sonarr, Radarr, MCP, cloud
 credentials or `remote_homeassistant`. Bootstrap removes the optional cloud
