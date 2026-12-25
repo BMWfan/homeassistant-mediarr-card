@@ -78,6 +78,9 @@ function loadBackdrop(card, url) {
     images.set(url, record);
     return record;
   }
+  const failures=card._failedBackdrops ||= new Map();
+  if(failures.get(url)>Date.now())return {image:{},ready:false,promise:Promise.resolve(false)};
+  failures.delete(url);
   const image = new Image();
   record = {image, ready:false};
   images.set(url, record);
@@ -89,11 +92,26 @@ function loadBackdrop(card, url) {
       finished = true;
       clearTimeout(timer);
       image.onload = image.onerror = null;
+      record.previewActive = null;
       record.ready = ready;
+      if(!ready && !record.timedOut && url.startsWith('/api/mediarr/library_image/')){
+        failures.set(url,Date.now()+30000);
+        if(failures.size>128)failures.delete(failures.keys().next().value);
+      }
       if (!ready && images.get(url) === record) images.delete(url);
       resolve(ready);
     };
-    const timer = setTimeout(() => finish(false), 5000);
+    // Keep listening while the pointer or keyboard focus is still here.
+    // Once abandoned, free the preload slot on the next timeout check.
+    const expire=()=>{
+      if(record.previewActive?.()) {
+        timer=setTimeout(expire,5000);
+        return;
+      }
+      record.timedOut=true;
+      finish(false);
+    };
+    let timer=setTimeout(expire,5000);
     image.onerror = () => finish(false);
     image.onload = () => {
       if (image.decode) image.decode().then(() => finish(true), () => finish(false));
@@ -130,11 +148,30 @@ export function retainMediaBackdrops(card, group, entries) {
   pump();
 }
 
+// Move hover intent ahead of background work without bypassing the
+// three-request preload limit or starting downloads on a pointer sweep.
+export function prioritizeMediaBanner(card,entry) {
+  const url=mediaBackdropImages(entry)[0];
+  if(!url)return;
+  const queue=card._backdropSelection?.queue;
+  const index=queue?.indexOf(url);
+  if(index>0)queue.unshift(...queue.splice(index,1));
+  const pending=card._backdropImages?.get(url);
+  if(pending && !pending.ready)pending.image.fetchPriority='high';
+}
+
 export async function prepareMediaPreview(card,entry,current) {
   const candidates=new Set([...mediaBackdropImages(entry),card._mediaBackdropCache?.get(entry.key),mediaImage(entry.poster)]);
   for(const url of candidates) {
     if(!current())return;
-    if(url && await loadBackdrop(card,url).promise)return url;
+    if(!url)continue;
+    const record=loadBackdrop(card,url);
+    if(!record.ready) {
+      record.previewActive=current;
+      record.image.fetchPriority='high';
+    }
+    if(await record.promise)return current() ? url : undefined;
+    if(record.timedOut)return null;
   }
 }
 
@@ -282,6 +319,7 @@ function mediaIdentifiers(item, provider, entityKey, entityId) {
 
 export function collectMediaLibrary(config, hass) {
   const groups = [];
+  const fallbackGroups = new Map();
   const aliases = new Map();
   const records = [];
   const hints = new Map();
@@ -344,11 +382,16 @@ export function collectMediaLibrary(config, hass) {
       const year = mediaText(item.year);
       const fallback = year ? `${kind}:${normalized(title)}:${year}` : null;
       let group = identityKeys.map(key => aliases.get(key)).find(Boolean);
-      if (!group && fallback) group = groups.find(candidate => candidate.fallback === fallback &&
+      if (!group && fallback) group = fallbackGroups.get(fallback)?.find(candidate =>
         !Object.keys(ids).some(key => candidate.ids[key] && candidate.ids[key] !== ids[key]));
       if (!group) {
         group = {key:identityKeys[0] || fallback || `${kind}:${entityKey}:${normalized(title)}:${index}`, fallback, ids:{}, kind, title, year, item:{}, refs:[]};
         groups.push(group);
+        // Keep insertion order among conflicting IDs with the same title/year.
+        if (fallback) {
+          if (!fallbackGroups.has(fallback)) fallbackGroups.set(fallback, []);
+          fallbackGroups.get(fallback).push(group);
+        }
       }
       // A later item can bridge providers that exposed disjoint IDs earlier.
       for (const other of new Set(identityKeys.map(key => aliases.get(key)).filter(Boolean))) {
@@ -357,6 +400,10 @@ export function collectMediaLibrary(config, hass) {
         Object.assign(group.ids, other.ids);
         group.item = { ...other.item, ...group.item };
         groups.splice(groups.indexOf(other), 1);
+        if (other.fallback) {
+          const bucket = fallbackGroups.get(other.fallback);
+          bucket.splice(bucket.indexOf(other), 1);
+        }
         for (const [key, target] of aliases) if (target === other) aliases.set(key, group);
       }
       Object.assign(group.ids, ids);
@@ -449,6 +496,7 @@ export function reconcileMediaIdentities(entries) {
 }
 
 export function mediaEntriesForCard(card, catalog = []) {
+  checkLibraryOwner(card);
   const remembered=card._catalogRequests ||= new Map();
   const config={...card.config};
   const states={...card._hass?.states};
@@ -575,6 +623,40 @@ export class CompactMediaView {
   }
 }
 
+// A dashboard switch can recreate the card on the same HA connection.
+// Never render retained data until the backend confirms both revision and scope.
+const recentLibraries=new WeakMap();
+const libraryOwners=new WeakMap();
+function checkLibraryOwner(card) {
+  const state=card._fullLibraryState;
+  if(!state)return;
+  const previous=libraryOwners.get(state);
+  const connection=card._hass?.connection,user=card._hass?.user?.id;
+  if(previous && (previous.connection!==connection || previous.user!==user)){
+    Object.assign(state,{groups:null,loaded:false,complete:false,revision:null,grantsUpdated:0,updated:0,cache:null,error:null});
+    if(state.activeLoad)state.ownerChanged=true;
+    clearTimeout(recentLibraries.get(previous.connection)?.timer);
+    recentLibraries.delete(previous.connection);
+  }
+  if(!previous || previous.connection!==connection || previous.user!==user){
+    libraryOwners.set(state,{connection,user});
+  }
+}
+const revisitMs=120000;
+function rememberLibrary(hass,state) {
+  const connection=hass?.connection,user=hass?.user?.id;
+  if(!connection || typeof connection!=='object' || !user || !state.loaded || state.error || !state.complete ||
+     !state.cache?.scope_id || !state.revision || !state.groups || !state.grantsUpdated)return;
+  const {groups,revision,grantsUpdated}=state;
+  if(Object.values(groups).reduce((n,rows)=>n+rows.length,0)>20000)return;
+  const remaining=revisitMs-(Date.now()-grantsUpdated);
+  if(remaining<=0 || remaining>revisitMs)return;
+  clearTimeout(recentLibraries.get(connection)?.timer);
+  const timer=setTimeout(()=>recentLibraries.delete(connection),remaining);
+  timer.unref?.();
+  recentLibraries.set(connection,{user,groups,revision,grantsUpdated,scope:state.cache.scope_id,timer});
+}
+
 export class MediaLibraryView {
   constructor(card) {
     this.card = card;
@@ -697,9 +779,10 @@ export class MediaLibraryView {
   }
 
   loadLibrary(refresh=false, revalidate=false) {
+    checkLibraryOwner(this.card);
     const state=this.card._fullLibraryState;
     if(state.activeLoad){
-      if(refresh && !state.forcing){
+      if(state.ownerChanged || (refresh && !state.forcing)){
         state.queuedRefresh ||= state.activeLoad.then(()=>{
           state.queuedRefresh=null;
           if(this.card.isConnected)return (this.card._libraryView||this).loadLibrary(true);
@@ -709,6 +792,7 @@ export class MediaLibraryView {
       return state.activeLoad;
     }
     if(state.loaded&&!refresh&&!revalidate)return Promise.resolve();
+    state.ownerChanged=false;
     state.forcing=refresh;
     state.activeLoad=this.fetchLibraryPages(refresh).finally(()=>{state.activeLoad=null;state.forcing=false;});
     return state.activeLoad;
@@ -716,15 +800,38 @@ export class MediaLibraryView {
 
   async fetchLibraryPages(refresh) {
     const state=this.card._fullLibraryState;
+    const owner=libraryOwners.get(state);
+    const sameSession=()=>{
+      checkLibraryOwner(this.card);
+      return libraryOwners.get(state)===owner && this.card._fullLibraryState===state;
+    };
     state.loading=true;state.loadStarted=Date.now();state.error=null;this.render();
     const loaderTimer=setTimeout(()=>{if(state.loading&&this.card.isConnected)this.render();},160);
     try {
       const groups={plex:[],radarr:[],sonarr:[]};
+      const hass=this.card._hass;
+      const recent=!refresh && !state.groups && recentLibraries.get(hass.connection);
+      const candidate=recent && recent.user===hass.user?.id && Date.now()-recent.grantsUpdated<revisitMs ? recent : null;
       let page=1,response,revision;
       do {
-        response=await fetchMediaLibrary(this.card._hass,{page,refresh:refresh&&page===1,
+        const known=candidate || state;
+        response=await fetchMediaLibrary(hass,{page,refresh:refresh&&page===1,
           ...(page>1&&revision?{snapshot_id:revision}:{}),
-          ...(page===1&&!refresh&&state.revision&&Date.now()-(state.grantsUpdated||0)<30*60000?{since_revision:state.revision}:{})});
+          ...(page===1&&!refresh&&known.revision&&Date.now()-(known.grantsUpdated||0)<30*60000?{since_revision:known.revision}:{})});
+        if(!sameSession() || !this.card.isConnected)return;
+        if(page===1 && candidate && response?.unchanged){
+          if(response.complete && response.revision===candidate.revision &&
+             response.cache?.scope_id===candidate.scope && Date.now()-candidate.grantsUpdated<revisitMs &&
+             recentLibraries.get(hass.connection)===candidate){
+            state.groups=candidate.groups;
+            state.revision=candidate.revision;
+            state.grantsUpdated=candidate.grantsUpdated;
+            state.loaded=true;
+          }else{
+            response=await fetchMediaLibrary(hass,{page,refresh:false});
+            if(!sameSession() || !this.card.isConnected)return;
+          }
+        }
         if(page===1&&response?.unchanged&&state.groups){
           state.complete=response.complete;state.cache=response.cache;state.error=response.complete?null:'library_incomplete';state.updated=Date.now();return;
         }
@@ -742,7 +849,10 @@ export class MediaLibraryView {
       state.groups=groups;state.loaded=true;state.complete=response.complete;state.cache=response.cache;state.revision=revision;state.grantsUpdated=Date.now();
       if(!response.complete)state.error='library_incomplete';
       state.updated=Date.now();
-    } catch(error) {state.error=error?.code || 'library_unavailable';}
+      rememberLibrary(hass,state);
+    } catch(error) {
+      if(sameSession())state.error=error?.code || 'library_unavailable';
+    }
     finally {
       clearTimeout(loaderTimer);
       state.loading=false;
@@ -759,10 +869,13 @@ export class MediaLibraryView {
     this.collectionFocusKey=null;
     clearTimeout(this.searchTimer);
     ++this.searchVersion;
+    const hadCatalog=this.catalog.length>0;
     this.catalog=[];this.searchPage=0;this.totalPages=0;this.searchError=null;
     this.localLimit=60;
     this.searching=this.input.value.trim().length>=2;
-    this.refresh();
+    // Typing filters the already merged entries unless remote rows must be removed.
+    if(hadCatalog || !this.entries)this.refresh();
+    else this.render();
     if(this.searching) this.searchTimer=setTimeout(()=>this.searchCatalog(1),350);
   }
 
@@ -771,6 +884,7 @@ export class MediaLibraryView {
     const query=this.input.value.trim();
     if(query.length<2)return;
     const version=this.searchVersion;
+    const previousCatalog=this.catalog;
     this.searching=true;this.searchError=null;this.render();
     try {
       const response=await searchMediaCatalog(this.card._hass,query,this.card._hass?.language,page);
@@ -781,7 +895,11 @@ export class MediaLibraryView {
       if(version!==this.searchVersion || !this.card.isConnected)return;
       this.searchError=error?.code || 'metadata_unavailable';
     } finally {
-      if(version===this.searchVersion && this.card.isConnected){this.searching=false;this.refresh();}
+      if(version===this.searchVersion && this.card.isConnected){
+        this.searching=false;
+        if(this.catalog!==previousCatalog)this.refresh();
+        else this.render();
+      }
     }
   }
 

@@ -75,7 +75,7 @@ function deriveVisibleSections(config) {
 }
 
 
-const MEDIARR_BUILD = '0.6.0-dev.21';
+const MEDIARR_BUILD = '0.6.0-dev.38';
 console.log(`[mediarr-card] build ${MEDIARR_BUILD} loaded`);
 
 class MediarrCard extends HTMLElement {
@@ -599,7 +599,7 @@ class MediarrCard extends HTMLElement {
     // The unified library owns its rendering. Legacy provider renderers assume
     // legacy-only lists and payload formats and must not run in this view.
     if (this._libraryView) {
-      this._libraryView.refresh();
+      this._libraryView.refresh({hassUpdate:true});
       return;
     }
 

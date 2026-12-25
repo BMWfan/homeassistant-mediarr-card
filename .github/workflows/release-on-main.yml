@@ -27,7 +27,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -87,6 +87,10 @@ jobs:
             echo "Tag ${TAG} does not exist yet. Creating release."
           fi
 
+      - name: Build Marketplace dashboard archive
+        if: steps.tag_check.outputs.exists == 'false'
+        run: python3 scripts/build-marketplace-zip.py --output mediarr-card.zip
+
       - name: Create GitHub Release
         if: steps.tag_check.outputs.exists == 'false'
         uses: softprops/action-gh-release@v2
@@ -101,3 +105,4 @@ jobs:
           files: |
             mediarr-card.js
             brand/icon.png
+            mediarr-card.zip
