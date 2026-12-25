@@ -38,3 +38,6 @@ __pycache__/
 
 # Isolated compatibility-test runtimes (may contain local-only auth)
 dev/.runtime-ha-*/
+
+# Local Ralph checkpoints and handovers
+/.specify/ralph/
