@@ -34,6 +34,21 @@ jobs:
       - name: Install development environment
         if: runner.environment != 'self-hosted'
         run: bash dev/setup.sh
+      - name: Build and verify the browser test image
+        id: browser_image
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./dev/node_modules/playwright/package.json').version")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          image="$(docker build --quiet --build-arg "PLAYWRIGHT_VERSION=$version" - < dev/Dockerfile.playwright)"
+          [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker run --rm --network none -v "$GITHUB_WORKSPACE:/work:ro" -w /work \
+            "$image" node -e 'const {execFileSync} = require("node:child_process");
+              execFileSync("python3", ["-c", "import unittest, urllib.request, zipfile"]);
+              execFileSync(require("./dev/node_modules/playwright").chromium.executablePath(), ["--version"]);'
+          docker run --rm --network none -v "$GITHUB_WORKSPACE:/work:ro" -w /work \
+            "$image" node --test tests/hacs-bundle.test.mjs
+          echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: Install browser system dependencies
         if: runner.environment != 'self-hosted'
         run: dev/node_modules/.bin/playwright install-deps chromium
@@ -48,6 +63,8 @@ jobs:
           docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml -f "$override" config --quiet
           docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml -f "$override" up -d --wait --wait-timeout 240
       - name: Record and test in matching Playwright container
+        env:
+          BROWSER_IMAGE: ${{ steps.browser_image.outputs.image }}
         if: runner.environment == 'self-hosted'
         run: |
           set -euo pipefail
@@ -59,7 +76,7 @@ jobs:
           docker run --rm --init --shm-size=512m --network "container:$ha" \
             -e HA_DEV_PORT=8123 -e PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
             -v "$GITHUB_WORKSPACE:/work" -w /work \
-            mcr.microsoft.com/playwright:v1.66.1-noble bash -ec '
+            "$BROWSER_IMAGE" bash -ec '
               node -e "const {chromium}=require(\"./dev/node_modules/playwright\"); const {execFileSync}=require(\"node:child_process\"); console.log(JSON.stringify({node:process.version,playwright:require(\"./dev/node_modules/playwright/package.json\").version,chromium:execFileSync(chromium.executablePath(),[\"--version\"],{encoding:\"utf8\"}).trim()}))" > dev/.runtime/browser-version.json
               bash dev/test.sh
             ' 2>&1 | tee dev/.runtime/test-output.log
