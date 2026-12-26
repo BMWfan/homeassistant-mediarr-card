@@ -174,6 +174,7 @@ export const cinemaStyles = `
   .cinema-download-item .media-download-track { height:5px; }
   .cinema-section-heading .cinema-reload { margin-left:auto; padding:5px 10px; font-size:.75rem; }
   .cinema-detail { padding:20px 30px 36px; }
+  .cinema-search-catalog { cursor:pointer; padding:8px 14px; margin:6px 0 12px; color:#d2f2fa; background:#122935; border:1px solid #34586b; border-radius:12px; }
   .cinema-back { color:#d7e6f0; background:transparent; border:0; padding:8px 0; margin-bottom:8px; font-size:.9rem; }
   .mediarr-cinema .library-focus { position:static; overflow:visible; height:auto; padding:0; scrollbar-gutter:auto; }
   .mediarr-cinema .library-detail { background:#090d12; }

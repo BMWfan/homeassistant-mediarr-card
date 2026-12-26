@@ -129,6 +129,10 @@ test('slow library traffic keeps four prefetch slots and two for visible covers'
     view.queueCover(pics[7],1);
     assert.deepEqual(started,[0,1,2,3,5,6]);
     pics[0].dispatchEvent(new Event('load'));
+    assert.deepEqual(started,[0,1,2,3,5,6]);
+    pics[5].dispatchEvent(new Event('load'));
+    assert.deepEqual(started,[0,1,2,3,5,6]);
+    pics[6].dispatchEvent(new Event('load'));
     assert.deepEqual(started,[0,1,2,3,5,6,4]);
     assert.equal(view.prefetchCount,4);
     assert.equal(pics[4].fetchPriority,'high');
