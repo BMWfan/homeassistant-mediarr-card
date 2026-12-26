@@ -269,7 +269,7 @@ try {
       const library=new Promise(resolve=>{respond=resolve;});
       card._hass={language:'de',states:{'sensor.plex':{state:'1',attributes:{data:[item]}}},
         callWS:async req=>req.type!=='mediarr/library'?{}:
-          paged&&req.page===1?{total_pages:2,groups:{plex:[{...item,title:'First',tmdb_id:43,poster:'/first.svg'}]}}:library};
+          paged&&req.page===1?{revision:paged==='pinned'?'v1':undefined,total_pages:2,groups:{plex:[{...item,title:'First',tmdb_id:43,poster:'/first.svg'}]}}:library};
       const groups={plex:[{...item,poster:'/library-de.svg',banner:'/library-art.svg'}]};
       if(warm)card._fullLibraryState={groups,loaded:true};
       const view=new CinemaLibraryView(card);
@@ -308,6 +308,10 @@ try {
       const first=pending.poster('First'), interim=pending.cover();
       return [first,interim,await pending.finish(fail)];
     };
+    const pinned=start(false,'pinned');
+    await new Promise(resolve=>setTimeout(resolve,30));
+    if(pinned.poster('First') || pinned.card._fullLibraryState.groups)throw Error('interim pinned row exposed');
+    if(await pinned.finish()!=='/library-de.svg')throw Error('final pinned cover missing');
     const delayed=await secondPage(false), interrupted=await secondPage(true);
     const cold=start();
     const before=cold.cover();
@@ -339,6 +343,9 @@ try {
     view.prepareNextPosters('library',['/bad-cover']);
     const failed=view.nextImages.get('library').get('/bad-cover');
     view.prepareNextPosters('library',['/bad-cover']);
+    // Speculative loads now wait for the viewport batch to settle.
+    for(let i=0;i<120&&!failed.src;i++)await new Promise(resolve=>requestAnimationFrame(resolve));
+    if(!failed.src)throw Error('deferred preload never started');
     await failed.decode().catch(()=>{});
     if(view.nextImages.get('library').size)throw Error('failed image retained after observer restart');
     Object.defineProperty(navigator.connection,'saveData',{value:true,configurable:true});

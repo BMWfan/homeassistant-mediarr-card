@@ -805,6 +805,7 @@ export class MediaLibraryView {
       checkLibraryOwner(this.card);
       return libraryOwners.get(state)===owner && this.card._fullLibraryState===state;
     };
+    let unchanged=false;
     state.loading=true;state.loadStarted=Date.now();state.error=null;this.render();
     const loaderTimer=setTimeout(()=>{if(state.loading&&this.card.isConnected)this.render();},160);
     try {
@@ -833,13 +834,16 @@ export class MediaLibraryView {
           }
         }
         if(page===1&&response?.unchanged&&state.groups){
+          unchanged=!candidate && state.loaded && response.complete;
           state.complete=response.complete;state.cache=response.cache;state.error=response.complete?null:'library_incomplete';state.updated=Date.now();return;
         }
         if(page===1)revision=response?.revision;
         if(!response?.groups || !Number.isInteger(response.total_pages) || response.total_pages<1 || response.total_pages>10000)throw {code:'library_unavailable'};
         for(const provider of Object.keys(groups))groups[provider].push(...(response.groups[provider]||[]));
-        if(page===1&&!state.loaded&&response.total_pages>1){
-          // First paint can use page one; background refreshes commit atomically.
+        if(page===1&&!state.loaded&&response.total_pages>1&&!(this.atomicLibrary&&revision)){
+          // A pinned Cinema row is selected across all sources. A partial
+          // page can displace every visible title when later sections arrive.
+          // Classic views and unversioned backends keep progressive rendering.
           state.groups=Object.fromEntries(Object.entries(groups).map(([provider,items])=>[provider,[...items]]));
           state.complete=false;this.refresh();
         }
@@ -858,6 +862,7 @@ export class MediaLibraryView {
       state.loading=false;
       if(this.card.isConnected){
         if(this.libraryDestroyed){this.card._libraryView?.refresh();this.card._compactView?.refresh();}
+        else if(unchanged && this.atomicLibrary)this.render();
         else this.refresh();
       }
     }

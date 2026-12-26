@@ -891,6 +891,7 @@ class MediaLibraryView {
       checkLibraryOwner(this.card);
       return libraryOwners.get(state)===owner && this.card._fullLibraryState===state;
     };
+    let unchanged=false;
     state.loading=true;state.loadStarted=Date.now();state.error=null;this.render();
     const loaderTimer=setTimeout(()=>{if(state.loading&&this.card.isConnected)this.render();},160);
     try {
@@ -919,13 +920,16 @@ class MediaLibraryView {
           }
         }
         if(page===1&&response?.unchanged&&state.groups){
+          unchanged=!candidate && state.loaded && response.complete;
           state.complete=response.complete;state.cache=response.cache;state.error=response.complete?null:'library_incomplete';state.updated=Date.now();return;
         }
         if(page===1)revision=response?.revision;
         if(!response?.groups || !Number.isInteger(response.total_pages) || response.total_pages<1 || response.total_pages>10000)throw {code:'library_unavailable'};
         for(const provider of Object.keys(groups))groups[provider].push(...(response.groups[provider]||[]));
-        if(page===1&&!state.loaded&&response.total_pages>1){
-          // First paint can use page one; background refreshes commit atomically.
+        if(page===1&&!state.loaded&&response.total_pages>1&&!(this.atomicLibrary&&revision)){
+          // A pinned Cinema row is selected across all sources. A partial
+          // page can displace every visible title when later sections arrive.
+          // Classic views and unversioned backends keep progressive rendering.
           state.groups=Object.fromEntries(Object.entries(groups).map(([provider,items])=>[provider,[...items]]));
           state.complete=false;this.refresh();
         }
@@ -944,6 +948,7 @@ class MediaLibraryView {
       state.loading=false;
       if(this.card.isConnected){
         if(this.libraryDestroyed){this.card._libraryView?.refresh();this.card._compactView?.refresh();}
+        else if(unchanged && this.atomicLibrary)this.render();
         else this.refresh();
       }
     }
@@ -1369,6 +1374,7 @@ function curatedCinemaEntries(entries,{selection='recent',kind='all',genre='',un
 class CinemaLibraryView extends MediaLibraryView {
   constructor(card) {
     super(card);
+    this.atomicLibrary=true;
     this.selection=card._cinemaSelection||'recent';this.kind='all';this.genre='';this.unseen=true;
     this.period='week';this.upcomingMode='tracked';this.discovery={trending:[],personal:[],upcoming:[],errors:{},account:{}};
     this.collections=[];this.collectionKeys=[];this.railLimits={};this.detailKey=card._initialLibrarySelection?.selectedKey;
@@ -1975,6 +1981,13 @@ class CinemaLibraryView extends MediaLibraryView {
     const queue=this.coverQueue ||= new Map();
     if((queue.get(img)?.priority??Infinity)<=priority)return;
     queue.set(img,{priority,valid});
+    // Let viewport observers promote newly visible posters before speculative work.
+    if(priority>0 && this.shell && !this.prefetchFrame){
+      this.prefetchFrame=requestAnimationFrame(()=>{
+        this.prefetchFrame=null;
+        this.pumpCovers();
+      });
+    }
     this.pumpCovers();
   }
 
@@ -1990,7 +2003,9 @@ class CinemaLibraryView extends MediaLibraryView {
         // applying a second backoff and keep two slots for visible covers.
         const urgent=priority<=0.5;
         if(this.activeCovers.size>=6)break;
-        if(priority>0 && this.prefetchCount>=4)break;
+        if(priority>0 && (this.prefetchFrame || this.prefetchCount>=4 ||
+          [...this.activeCovers].some(active=>active._visibleCover)))break;
+        img._visibleCover=priority===0;
         if(priority>0)this.prefetchCount=(this.prefetchCount||0)+1;
         this.coverQueue.delete(img);
         this.activeCovers.add(img);
@@ -1999,6 +2014,7 @@ class CinemaLibraryView extends MediaLibraryView {
           img.removeEventListener('load',release);
           img.removeEventListener('error',release);
           delete img._releaseCover;
+          delete img._visibleCover;
           if(this.activeCovers.delete(img) && priority>0)this.prefetchCount--;
           this.pumpCovers();
         };
@@ -2043,6 +2059,7 @@ class CinemaLibraryView extends MediaLibraryView {
     const observer=this[name]=new IntersectionObserver(changes=>{
       if(this[name]!==observer)return;
       for(const {target:img,isIntersecting} of changes){
+        if(img._releaseCover)img._visibleCover=isIntersecting;
         if(isIntersecting){
           if(img._releaseCover)img.fetchPriority='high';
           this.queueCover(img,0);
@@ -2267,7 +2284,7 @@ class CinemaLibraryView extends MediaLibraryView {
   }
   destroy() {
     this.alive=false;
-    this.coverQueue?.clear();
+    cancelAnimationFrame(this.prefetchFrame);this.coverQueue?.clear();
     this.nearResults?.disconnect();
     this.nearResults=null;
     this.resultCovers?.disconnect();
