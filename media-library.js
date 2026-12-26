@@ -865,14 +865,14 @@ export class MediaLibraryView {
 
   destroy() {this.libraryDestroyed=true;Promise.resolve(this.libraryUnsubscribe?.()).catch(()=>{});document.removeEventListener('visibilitychange',this.libraryOnFocus);this.seasonCancel?.();clearInterval(this.requestCheckTimer);clearTimeout(this.searchTimer);clearInterval(this.libraryTimer);++this.searchVersion;}
 
-  scheduleSearch() {
+  scheduleSearch(localOnly=false) {
     this.collectionFocusKey=null;
     clearTimeout(this.searchTimer);
     ++this.searchVersion;
     const hadCatalog=this.catalog.length>0;
     this.catalog=[];this.searchPage=0;this.totalPages=0;this.searchError=null;
     this.localLimit=60;
-    this.searching=this.input.value.trim().length>=2;
+    this.searching=!localOnly && this.input.value.trim().length>=2;
     // Typing filters the already merged entries unless remote rows must be removed.
     if(hadCatalog || !this.entries)this.refresh();
     else this.render();

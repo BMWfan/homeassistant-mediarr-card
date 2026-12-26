@@ -391,7 +391,7 @@ try {
       if(group==='search')await card.evaluate(el=>{el.view.input.value='Movie';el.view.render();});
       const more=card.locator(selector);
       await more.scrollIntoViewIfNeeded();
-      const count=group==='library'&&width===390?4:8;
+      const count=width===390?8:(group==='library'?16:14);
       await page.waitForFunction(({group,count})=>{
         const images=document.querySelector('main').shadowRoot.querySelector('#expand').view.nextImages?.get(group);
         return images?.size===count && [...images.values()].every(img=>img.naturalWidth>0);

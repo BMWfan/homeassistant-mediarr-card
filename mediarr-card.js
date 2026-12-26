@@ -951,14 +951,14 @@ class MediaLibraryView {
 
   destroy() {this.libraryDestroyed=true;Promise.resolve(this.libraryUnsubscribe?.()).catch(()=>{});document.removeEventListener('visibilitychange',this.libraryOnFocus);this.seasonCancel?.();clearInterval(this.requestCheckTimer);clearTimeout(this.searchTimer);clearInterval(this.libraryTimer);++this.searchVersion;}
 
-  scheduleSearch() {
+  scheduleSearch(localOnly=false) {
     this.collectionFocusKey=null;
     clearTimeout(this.searchTimer);
     ++this.searchVersion;
     const hadCatalog=this.catalog.length>0;
     this.catalog=[];this.searchPage=0;this.totalPages=0;this.searchError=null;
     this.localLimit=60;
-    this.searching=this.input.value.trim().length>=2;
+    this.searching=!localOnly && this.input.value.trim().length>=2;
     // Typing filters the already merged entries unless remote rows must be removed.
     if(hadCatalog || !this.entries)this.refresh();
     else this.render();
@@ -1389,6 +1389,12 @@ class CinemaLibraryView extends MediaLibraryView {
     this.home=this.shell.querySelector('.cinema-home');this.focus=this.shell.querySelector('.library-focus');
     this.results=this.shell.querySelector('.library-results');this.searchStatus=this.shell.querySelector('.library-catalog-status');
     this.moreButton=this.shell.querySelector('.library-load-more');
+    this.catalogButton=document.createElement('button');
+    this.catalogButton.type='button';
+    this.catalogButton.className='cinema-search-catalog';
+    this.catalogButton.textContent=this.label('Auch im Katalog suchen','Search online catalog');
+    this.catalogButton.onclick=()=>this.searchCatalog(1);
+    this.searchStatus.after(this.catalogButton);
     this.input.oninput=()=>{if(this.detailKey)this.back(false);this.scheduleSearch();};
     this.shell.querySelector('.cinema-back').onclick=()=>this.back();
     this.shell.querySelector('.cinema-refresh-connections').onclick=async event=>{const button=event.currentTarget;button.disabled=true;await Promise.allSettled([this.loadLibrary(true),this.loadRequestCapabilities(),this.loadPlayback(),this.loadDiscovery()]);if(button.isConnected)button.disabled=false;};
@@ -1556,7 +1562,7 @@ class CinemaLibraryView extends MediaLibraryView {
     const limit=this.railLimits[name]||24;
     this.nextRailPosters ||= new Map();
     const count=matchMedia('(max-width: 700px)').matches?4:8;
-    this.nextRailPosters.set(name,entries.slice(limit,limit+count)
+    this.nextRailPosters.set(name,entries.slice(limit,limit+2*count)
       .filter(entry=>entry.poster&&!this.provisionalArtwork(entry)).map(entry=>entry.poster));
     return `<div class="cinema-rail" data-rail="${name}" role="region" aria-label="${esc(name)}">${entries.length?entries.slice(0,limit).map((entry,i)=>this.poster(entry,name==='library' && i<(count===4?3:6) && !navigator.connection?.saveData)).join(''):`<p class="cinema-empty">${esc(empty||this.label('Keine passenden Titel.','No matching titles.'))}</p>`}${entries.length>limit?`<button class="cinema-rail-more" type="button" data-more="${name}">${esc(this.label('Mehr anzeigen','Show more'))}</button>`:''}</div>`;
   }
@@ -1893,13 +1899,30 @@ class CinemaLibraryView extends MediaLibraryView {
       {duration:160,easing:'ease-out'}).finished.then(remove,remove);
   }
 
+  scheduleSearch() {
+    // Keep typed text local until the user explicitly requests discovery.
+    super.scheduleSearch(true);
+  }
+
   renderSearch() {
     const query=this.input.value.trim().toLocaleLowerCase();
     const ids=new Set(this.catalog.map(identity));
-    const visible=this.entries.filter(entry=>ids.has(entryIdentity(entry))||`${entry.title} ${entry.year} ${entry.summary}`.toLocaleLowerCase().includes(query));
+    this.searchText ||= new WeakMap();
+    const visible=this.entries.filter(entry=>{
+      if(ids.has(entryIdentity(entry)))return true;
+      const text=`${entry.title} ${entry.year} ${entry.summary}`;
+      let indexed=this.searchText.get(entry);
+      if(indexed?.text!==text){
+        indexed={text,lower:text.toLocaleLowerCase()};
+        this.searchText.set(entry,indexed);
+      }
+      return indexed.lower.includes(query);
+    });
     // Results only show posters. Load full backdrops when opening details.
     this.shell.querySelector('.mediarr-search-status').textContent=`${visible.length} ${this.label('Treffer · Deine Mediathek und neue Titel','matches · Your library and new titles')}`;
-    this.searchStatus.textContent=this.searching?this.label('Suche läuft …','Searching …'):this.searchError?this.label('Katalogsuche nicht verfügbar. Treffer aus deinen Daten werden angezeigt.','Catalog search unavailable. Showing matches from your data.'):query.length<2?this.label('Ab zwei Zeichen auch neue Titel finden.','Type at least two characters to find new titles.'):'';
+    if(this.catalogButton)this.catalogButton.hidden=query.length<2 || this.searchPage>0;
+    if(this.catalogButton)this.catalogButton.disabled=this.searching;
+    this.searchStatus.textContent=this.searching?this.label('Suche läuft …','Searching …'):this.searchError?this.label('Katalogsuche nicht verfügbar. Treffer aus deinen Daten werden angezeigt.','Catalog search unavailable. Showing matches from your data.'):query.length<2?this.label('Ab zwei Zeichen ist die Katalogsuche verfügbar.','Type two characters to enable catalog search.'):'';
     const resultsMarkup=visible.slice(0,this.localLimit).map((entry,index)=>`<button type="button" class="cinema-search-result" data-select-key="${esc(entry.key)}"><span class="cinema-result-poster">${entry.poster?`<img loading="lazy" fetchpriority="${index<4?'high':'auto'}" ${posterSource(entry.poster)} alt="">`:'<ha-icon icon="mdi:movie-open-outline"></ha-icon>'}${downloadBadge(entry,this.label.bind(this))}</span><span class="cinema-result-copy"><strong>${esc(entry.title)}</strong><small>${esc([entry.year,entry.kind==='tv'?this.label('Serie','Series'):this.label('Film','Movie'),entry.rating?`★ ${entry.rating}`:''].filter(Boolean).join(' · '))}</small><span>${esc(entry.summary)}</span></span><span class="cinema-availability cinema-availability-${entry.stage}">${esc(this.status(entry))}</span></button>`).join('')||`<p class="cinema-empty">${esc(this.label('Keine passenden Titel gefunden.','No matching titles found.'))}</p>`;
     if(this.resultsMarkup!==resultsMarkup){patchCinemaDOM(this.results,resultsMarkup);this.resultsMarkup=resultsMarkup;}
     this.results.querySelectorAll('[data-select-key]').forEach(button=>button.onclick=()=>this.openDetails(button.dataset.selectKey,button));
@@ -1910,7 +1933,7 @@ class CinemaLibraryView extends MediaLibraryView {
     this.nextSearchObserver?.disconnect();
     this.nextSearchObserver=null;
     if(visible.length>this.localLimit && window.IntersectionObserver && !navigator.connection?.saveData){
-      const next=visible.slice(this.localLimit,this.localLimit+8).map(entry=>entry.poster).filter(Boolean);
+      const next=visible.slice(this.localLimit,this.localLimit+(matchMedia('(max-width: 700px)').matches?8:16)).map(entry=>entry.poster).filter(Boolean);
       const observer=this.nextSearchObserver=new IntersectionObserver(changes=>{
         if(observer!==this.nextSearchObserver || !changes.some(change=>change.isIntersecting))return;
         observer.disconnect();
@@ -2122,7 +2145,7 @@ class CinemaLibraryView extends MediaLibraryView {
         }
         retainMediaBackdrops(this.card,'cinema',entries);
       };
-      this.bannerDelay=setTimeout(warm,100);
+      this.bannerDelay=setTimeout(warm,50);
     });
     this.home.querySelectorAll('.cinema-poster,.cinema-upcoming-card').forEach(button=>banners.observe(button));
     // A rail clips its children horizontally. Observe the rail in the page
@@ -2151,7 +2174,11 @@ class CinemaLibraryView extends MediaLibraryView {
           for(const {target:img,isIntersecting:near} of items){
             if(!near){this.coverQueue?.delete(img);continue;}
             if(img.dataset.cover){
-              if(!this.coverQueue?.has(img))this.queueCover(img,1);
+              const box=rail.getBoundingClientRect();
+              const bounds=img.getBoundingClientRect();
+              const visible=bounds.right>box.left && bounds.left<box.right &&
+                bounds.bottom>0 && bounds.top<innerHeight;
+              this.queueCover(img,visible?0:1);
               continue;
             }
             posters.unobserve(img);
@@ -2426,6 +2453,7 @@ const cinemaStyles = `
   .cinema-download-item .media-download-track { height:5px; }
   .cinema-section-heading .cinema-reload { margin-left:auto; padding:5px 10px; font-size:.75rem; }
   .cinema-detail { padding:20px 30px 36px; }
+  .cinema-search-catalog { cursor:pointer; padding:8px 14px; margin:6px 0 12px; color:#d2f2fa; background:#122935; border:1px solid #34586b; border-radius:12px; }
   .cinema-back { color:#d7e6f0; background:transparent; border:0; padding:8px 0; margin-bottom:8px; font-size:.9rem; }
   .mediarr-cinema .library-focus { position:static; overflow:visible; height:auto; padding:0; scrollbar-gutter:auto; }
   .mediarr-cinema .library-detail { background:#090d12; }

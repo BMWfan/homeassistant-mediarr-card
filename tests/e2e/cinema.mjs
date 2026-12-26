@@ -193,6 +193,8 @@ try {
  assert.equal(await source.locator('.cinema-downloads [role=progressbar]').first().getAttribute('aria-valuenow'),'68');
  passed.push('upcoming releases distinguish release dates and downloads display actual queue percentages');
  const search=source.locator('.mediarr-search');await search.fill('Nord');
+ await source.locator('.cinema-search-result').filter({hasText:'Nordlicht'}).waitFor();
+ await source.locator('.cinema-search-catalog').click();
  await source.locator('.cinema-search-result').filter({hasText:'Nordstern'}).waitFor();
  assert.equal(await source.locator('.cinema-search-result').count(),3);
  assert.ok((await source.locator('.cinema-search-result').filter({hasText:'Nordlicht'}).textContent()).includes('Mediathek'));
