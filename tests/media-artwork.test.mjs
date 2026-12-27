@@ -115,6 +115,32 @@ test('hover intent advances the queued banner without showing a poster or adding
  assert.equal(await active,'/wide5');
 });
 
+test('rapid rail movement keeps the preload cap and promotes the newest visible edge', async t => {
+ const original=globalThis.Image, pending=new Map(), requests=[];
+ globalThis.Image=class {set src(url){requests.push(url);pending.set(url,this);}};
+ t.after(()=>{if(original===undefined)delete globalThis.Image;else globalThis.Image=original;});
+ const card={};
+ const page=start=>Array.from({length:6},(_,index)=>({key:String(start+index),banner:`/rail-${start+index}`}));
+ retainMediaBackdrops(card,'watchlist',page(0));
+ retainMediaBackdrops(card,'watchlist',page(10));
+ retainMediaBackdrops(card,'watchlist',page(20));
+ prioritizeMediaBanner(card,page(20)[5]);
+ assert.equal(requests.length,3,'rapid movement must not exceed the active preload limit');
+ assert.equal(card._backdropSelection.queue[0],'/rail-25','the newest visible edge is first in the queue');
+ for(let step=0;step<9 && pending.size;step++){
+   const [url,image]=pending.entries().next().value;
+   pending.delete(url);
+   image.onload();
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.ok(pending.size<=3);
+   if(step===0)assert.equal(requests[3],'/rail-25');
+ }
+ assert.equal(card._backdropSelection.active,0);
+ assert.equal(card._backdropSelection.queue.length,0);
+ assert.equal(pending.size,0);
+ assert.deepEqual(requests.slice(3).sort(),page(20).map(entry=>entry.banner));
+});
+
 test('leaving a slow preview before the grace period skips fallback work', async t => {
  const original=globalThis.Image, requests=[];
  let image,current=true;
