@@ -150,3 +150,37 @@ test('slow library traffic keeps four prefetch slots and two for visible covers'
     for(const img of view.activeCovers)img._releaseCover();
   }
 });
+
+test('Save-Data stops queued rail posters and blocks new speculative requests', t=>{
+  const original=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  const image=Object.getOwnPropertyDescriptor(globalThis,'Image');
+  const view=Object.create(CinemaLibraryView.prototype);
+  const started=[];
+  const connection={saveData:false};
+  t.after(()=>{
+    view.alive=false;
+    for(const img of view.activeCovers||[])img._releaseCover();
+    for(const [key,descriptor] of [['navigator',original],['Image',image]]){
+      if(descriptor)Object.defineProperty(globalThis,key,descriptor);
+      else delete globalThis[key];
+    }
+  });
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{connection}});
+  Object.defineProperty(globalThis,'Image',{configurable:true,value:class extends EventTarget{
+    dataset={};
+    hasAttribute(key){return key==='src' && !!this.loaded;}
+    set src(url){this.loaded=url;started.push(url);}
+    decode(){return Promise.resolve();}
+  }});
+  const urls=Array.from({length:48},(_,i)=>'/poster-'+i);
+  view.prepareNextPosters('library',urls,true);
+  assert.deepEqual(started,urls.slice(0,4));
+  assert.equal(view.coverQueue.size,44);
+  connection.saveData=true;
+  for(const img of [...view.activeCovers])img.dispatchEvent(new Event('load'));
+  assert.equal(view.coverQueue.size,0);
+  assert.equal(view.activeCovers.size,0);
+  view.prepareNextPosters('library',['/new-poster'],true);
+  assert.equal(view.nextImages.has('library'),false);
+  assert.deepEqual(started,urls.slice(0,4));
+});
