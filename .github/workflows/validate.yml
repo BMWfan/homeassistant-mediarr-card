@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -11,6 +12,14 @@ permissions:
 
 jobs:
   validate:
+    # The isolated ADF check handles only the exact draft. Full CI runs on review.
+    if: >-
+      !(github.repository_id == '1068311792' && github.repository_owner_id == '5577540' &&
+      github.event.pull_request.head.repo.id == 1068311792 && github.base_ref == 'main' &&
+      github.head_ref == 'adf/update-0cca8228aab60c9422c0' &&
+      github.event.pull_request.user.type == 'Bot' &&
+      github.event.pull_request.draft == true &&
+      github.event.pull_request.changed_files == 1)
     runs-on: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.actor == 'BMWfan' && github.ref == 'refs/heads/main' && '["self-hosted","Linux","X64","vps","rootless"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 10
     steps:
