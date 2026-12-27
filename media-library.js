@@ -122,7 +122,22 @@ function loadBackdrop(card, url) {
   return record;
 }
 
+function skipBackdropWarming(card) {
+  if (!globalThis.navigator?.connection?.saveData) return false;
+  const selection = card._backdropSelection;
+  if (selection?.groups.size) {
+    // Let in-flight images finish. Drop queued work and stale pins so the
+    // same selection can be requested again once Save-Data is disabled.
+    selection.queue.length = 0;
+    selection.groups.clear();
+    selection.urls.clear();
+    if (card._backdropImages) trimBackdrops(card);
+  }
+  return true;
+}
+
 export function preloadMediaBackdrops(card, entries) {
+  if (skipBackdropWarming(card)) return;
   for (const entry of entries.slice(0, 6)) {
     const url = mediaBackdropImages(entry)[0] || mediaImage(entry?.poster);
     if (url) loadBackdrop(card, url);
@@ -130,6 +145,7 @@ export function preloadMediaBackdrops(card, entries) {
 }
 
 export function retainMediaBackdrops(card, group, entries) {
+  if (skipBackdropWarming(card)) return;
   const selection = card._backdropSelection ||= {groups:new Map(), urls:new Set(), queue:[], active:0};
   const urls = entries.map(entry => mediaBackdropImages(entry)[0] || mediaImage(entry?.poster)).filter(Boolean);
   const previous = selection.groups.get(group);
@@ -139,6 +155,7 @@ export function retainMediaBackdrops(card, group, entries) {
   if (card._backdropImages) trimBackdrops(card);
   selection.queue = [...selection.urls].filter(url=>!card._backdropImages?.has(url));
   const pump = () => {
+    if (skipBackdropWarming(card)) return;
     while (selection.active < 3 && selection.queue.length) {
       const url = selection.queue.shift();
       selection.active++;

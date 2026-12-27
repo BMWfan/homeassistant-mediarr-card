@@ -164,6 +164,46 @@ test('fast and warm previews do not request fallback artwork', async t => {
  assert.deepEqual(requests,['/fast']);
 });
 
+function mockBackdropConnection(t,saveData) {
+ const connection={saveData}, requests=[];
+ const original=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+ const originalImage=globalThis.Image;
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{connection}});
+ globalThis.Image=class {set src(url){requests.push(url);queueMicrotask(()=>this.onload());}};
+ t.after(()=>{
+  if(original)Object.defineProperty(globalThis,'navigator',original);else delete globalThis.navigator;
+  if(originalImage===undefined)delete globalThis.Image;else globalThis.Image=originalImage;
+ });
+ return {connection,requests};
+}
+
+test('shared backdrop warming honors Save-Data without blocking a visible preview', async t => {
+ const {requests}=mockBackdropConnection(t,true);
+ const card={}, film={banner:'/banner'};
+ preloadMediaBackdrops(card,[film]);
+ retainMediaBackdrops(card,'classic',[film]);
+ assert.deepEqual(requests,[]);
+ assert.equal(card._backdropSelection,undefined);
+ assert.equal(await prepareMediaPreview(card,film,()=>true),'/banner');
+ assert.deepEqual(requests,['/banner']);
+});
+
+test('enabling Save-Data drains queued backdrops and allows later selection again', async t => {
+ const {connection,requests}=mockBackdropConnection(t,false);
+ const card={}, films=Array.from({length:6},(_,i)=>({banner:'/banner-'+i}));
+ retainMediaBackdrops(card,'cinema',films);
+ assert.equal(requests.length,3);
+ connection.saveData=true;
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(requests.length,3);
+ assert.equal(card._backdropSelection.active,0);
+ assert.equal(card._backdropSelection.urls.size,0);
+ connection.saveData=false;
+ retainMediaBackdrops(card,'cinema',films);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(requests,films.map(item=>item.banner));
+});
+
 test('failed Plex banners back off per URL, recover and never block new revisions', async t => {
   const requests=[];
   const now=Date.now();
