@@ -115,7 +115,7 @@ jobs:
           if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then project="$CI_COMPOSE_PROJECT"; fi
           mkdir -p dev/.runtime
           docker compose -p "$project" -f dev/compose.yaml logs --no-color > dev/.runtime/service.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           include-hidden-files: true
