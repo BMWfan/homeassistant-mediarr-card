@@ -1,12 +1,21 @@
 name: Home Assistant integration tests
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 permissions:
   contents: read
 jobs:
   browser:
+    # The isolated ADF check handles only the exact draft. Full CI runs on review.
+    if: >-
+      !(github.repository_id == '1068311792' && github.repository_owner_id == '5577540' &&
+      github.event.pull_request.head.repo.id == 1068311792 && github.base_ref == 'main' &&
+      github.head_ref == 'adf/update-0cca8228aab60c9422c0' &&
+      github.event.pull_request.user.type == 'Bot' &&
+      github.event.pull_request.draft == true &&
+      github.event.pull_request.changed_files == 1)
     # Keep external PRs hosted; trusted main builds use an isolated browser container.
     runs-on: ${{ fromJSON(github.event_name == 'push' && github.actor == 'BMWfan' && github.ref == 'refs/heads/main' && '["self-hosted","Linux","X64","vps","rootless"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 45
@@ -69,7 +78,9 @@ jobs:
         run: |
           set -euo pipefail
           git rev-parse HEAD > dev/.runtime/test-commit.txt
-          docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml exec -T homeassistant python -c "import json; from importlib.metadata import version; from homeassistant.const import __version__; assert __version__ == '2026.12.3', __version__; print(json.dumps({'core': __version__, 'frontend': version('home-assistant-frontend')}))" > dev/.runtime/ha-version.json
+          ha_expected="$(sed -nE 's|^ *image: ghcr\.io/home-assistant/home-assistant:([0-9.]+)@sha256:.*|\1|p' dev/compose.yaml)"
+          test -n "$ha_expected"
+          docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml exec -T -e HA_EXPECTED="$ha_expected" homeassistant python -c "import json; import os; from importlib.metadata import version; from homeassistant.const import __version__; assert __version__ == os.environ['HA_EXPECTED'], __version__; print(json.dumps({'core': __version__, 'frontend': version('home-assistant-frontend')}))" > dev/.runtime/ha-version.json
           docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml exec -T homeassistant python -m homeassistant --script check_config --config /config
           ha="$(docker compose -p "$CI_COMPOSE_PROJECT" -f dev/compose.yaml ps -q homeassistant)"
           test -n "$ha"
@@ -86,8 +97,10 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/dev/.runtime/browsers
         run: |
           git rev-parse HEAD > dev/.runtime/test-commit.txt
-          docker compose -p mediarr-card-dev -f dev/compose.yaml exec -T homeassistant \
-            python -c "import json; from importlib.metadata import version; from homeassistant.const import __version__; assert __version__ == '2026.12.3', __version__; print(json.dumps({'core': __version__, 'frontend': version('home-assistant-frontend')}))" \
+          ha_expected="$(sed -nE 's|^ *image: ghcr\.io/home-assistant/home-assistant:([0-9.]+)@sha256:.*|\1|p' dev/compose.yaml)"
+          test -n "$ha_expected"
+          docker compose -p mediarr-card-dev -f dev/compose.yaml exec -T -e HA_EXPECTED="$ha_expected" homeassistant \
+            python -c "import json; import os; from importlib.metadata import version; from homeassistant.const import __version__; assert __version__ == os.environ['HA_EXPECTED'], __version__; print(json.dumps({'core': __version__, 'frontend': version('home-assistant-frontend')}))" \
             > dev/.runtime/ha-version.json
           node -e "const {chromium}=require('./dev/node_modules/playwright'); const {execFileSync}=require('node:child_process'); console.log(JSON.stringify({node:process.version,playwright:require('./dev/node_modules/playwright/package.json').version,chromium:execFileSync(process.env.CHROMIUM_PATH || chromium.executablePath(),['--version'],{encoding:'utf8'}).trim()}))" \
             > dev/.runtime/browser-version.json
@@ -106,7 +119,7 @@ jobs:
           if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then project="$CI_COMPOSE_PROJECT"; fi
           mkdir -p dev/.runtime
           docker compose -p "$project" -f dev/compose.yaml logs --no-color > dev/.runtime/service.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           include-hidden-files: true

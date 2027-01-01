@@ -1,6 +1,6 @@
 # Local Home Assistant development
 
-This disposable Home Assistant Core 2026.12.3 instance runs the real frontend
+This disposable Home Assistant Core instance runs the real frontend
 with a locally built Mediarr card, synthetic sensors and a YAML dashboard.
 It does not connect to production or need Plex, Sonarr, Radarr, MCP, cloud
 credentials or `remote_homeassistant`. Bootstrap removes the optional cloud
@@ -10,7 +10,8 @@ BMWfan/homeassistant-dev template. That companion checkout is not needed to run
 these scripts.
 
 Requirements: Docker Engine with Compose v2, Node.js 24, npm and Python 3.12+.
-The Home Assistant image is pinned by digest, and Playwright by package-lock.json.
+`dev/compose.yaml` pins the Home Assistant version and image digest, and
+`package-lock.json` pins Playwright.
 The container includes Home Assistant's Python and frontend dependencies.
 The card itself has no npm dependencies. Only Playwright is installed for tests.
 
