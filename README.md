@@ -209,7 +209,7 @@ Ambiguous media types stay unknown rather than being silently treated as movies.
 
 When the selected title lacks complete metadata, the card requests
 `mediarr/media_details` through the authenticated Home Assistant WebSocket.
-This requires `BMWfan/mediarr_sensor` v0.6.2 or newer; v0.6.1 does not
+This requires `BMWfan/homeassistant-mediarr-integration` v0.6.2 or newer; v0.6.1 does not
 provide that command. The backend uses the TMDB credential already configured
 in Mediarr and returns only public title metadata. Do not enter TMDB keys in
 card YAML or frontend URLs. Missing backend support/configuration and failures
@@ -262,16 +262,16 @@ test commands and the current coverage.
 ### Prerequisite
 
 Install and configure the sensor backend first:
-https://github.com/Vansmak/mediarr_sensor
+https://github.com/BMWfan/homeassistant-mediarr-integration
 
 ### HACS (Recommended)
 
-1. Open `HACS` -> `Frontend`.
+1. Open **HACS**.
 2. Open the menu `⋮` -> `Custom repositories`.
-3. Add your fork URL (example: `https://github.com/BMWfan/mediarr-card`).
+3. Add `https://github.com/BMWfan/homeassistant-mediarr-card`.
 4. Category: `Dashboard`.
 5. Install `Mediarr Card`.
-6. Restart Home Assistant.
+6. Reload the dashboard. If you manage resources manually, add `/hacsfiles/homeassistant-mediarr-card/mediarr-card.js` as a JavaScript module.
 
 If you migrate from manual `/local/mediarr-card/...` resources, remove the old manual resource after installing via HACS.
 Detailed migration steps: [MIGRATION_TO_HACS.md](MIGRATION_TO_HACS.md).
@@ -431,7 +431,7 @@ supported by Home Assistant 2026.12 and later. The separate assets and
 
 Use the logo URL matching your installer:
 
-- HACS: `/hacsfiles/mediarr-card/icon.png`
+- HACS: `/hacsfiles/homeassistant-mediarr-card/icon.png`
 - Home Assistant Marketplace: `/local/community/mediarr-card/icon.png`
 
 For a developer prerelease, enable prerelease versions in the repository's
@@ -456,7 +456,7 @@ alerts:
     message: Movie 12 is ready
     overlay_source_name: Mediarr
     # Marketplace: use /local/community/mediarr-card/icon.png instead.
-    overlay_source_logo: /hacsfiles/mediarr-card/icon.png
+    overlay_source_logo: /hacsfiles/homeassistant-mediarr-card/icon.png
     tap_action:
       action: navigate
       navigation_path: "/dashboard-media/medien?mediarr_source=plex&mediarr_entity=sensor.plex&media_type=movie&mediarr_id=12"
