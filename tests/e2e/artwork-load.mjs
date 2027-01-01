@@ -11,8 +11,12 @@ import {chromium} from '../../dev/node_modules/playwright/index.mjs';
 // WS paging is mocked independently at 15 ms per 100 items. Resource timing
 // is cumulative for completed image transfers, not in-flight response bytes.
 // Compare a 45-item sensor with library-only entry and smaller server responses.
+// REPEATED_MORE=1 exercises 12 consecutive expansions with ~37 kB posters.
+// FULL_BUFFER=1 waits for 96 ready posters before the first expansion.
+const repeat=process.env.REPEATED_MORE==='1';
+const full=process.env.FULL_BUFFER==='1';
 const localPlex=process.env.LOCAL_PLEX==='1';
-const sized=process.env.PLEX_RENDITIONS==='1';
+const sized=repeat||process.env.PLEX_RENDITIONS==='1';
 const small=process.env.SMALL_IMAGES==='1';
 const rotate=process.env.ROTATE_URLS==='1';
 const fast=process.env.FAST_NETWORK==='1';
@@ -36,7 +40,7 @@ try{
   const origin='http://127.0.0.1:'+server.address().port;
   const setup=await browser.newPage();
   for(const [w,h] of (sized?[[360,540],[1280,720],[500,750]]:small?[[240,360],[960,540]]:[[500,750],[1280,720]])){
-    const jpeg=await setup.evaluate(([w,h])=>{
+    const jpeg=await setup.evaluate(([w,h,quality])=>{
       const c=document.createElement('canvas');c.width=w;c.height=h;
       const ctx=c.getContext('2d'), pixels=ctx.createImageData(w,h);
       let seed=42;
@@ -45,13 +49,13 @@ try{
         pixels.data.set([seed>>>24,seed>>>25,100,255],i);
       }
       ctx.putImageData(pixels,0,0);
-      return c.toDataURL('image/jpeg',.65).split(',')[1];
-    },[w,h]);
+      return c.toDataURL('image/jpeg',quality).split(',')[1];
+    },[w,h,repeat ? 0.25 : 0.65]);
     images.push(Buffer.from(jpeg,'base64'));
   }
   await setup.close();
   console.log(JSON.stringify({rotate,fast,localPlex,small,sized,jpegBytes:images.map(x=>x.length)}));
-  for(const size of [100,1000,5000,10000]){
+  for(const size of repeat?[]:[100,1000,5000,10000]){
     const page=await browser.newPage();
     await page.goto(origin);
     const samples=await page.evaluate(async size=>{
@@ -84,7 +88,7 @@ try{
       peakRequests=Math.max(active.size,peakRequests);
     });
     for(const event of ['requestfailed','requestfinished'])page.on(event,req=>active.delete(req));
-    for(const scenario of ['cold','reload','revisit']){
+    for(const scenario of repeat?['cold']:['cold','reload','revisit']){
       const revisit=scenario==='revisit';
       if(!revisit)await page.goto(origin);
       await page.evaluate(async()=>{
@@ -92,10 +96,10 @@ try{
         document.querySelector('style').textContent=cinemaStyles;
         await import('/cinema-library.js');
       });
-      await session.send('Network.emulateNetworkConditions',{offline:false,latency:fast?0:60,
+      await session.send('Network.emulateNetworkConditions',{offline:false,latency:fast?0:repeat?75:60,
         downloadThroughput:fast?-1:1500000,uploadThroughput:1500000});
       peakRequests=active.size;
-      const data=await page.evaluate(async ({suffix,revisit,localPlex})=>{
+      const data=await page.evaluate(async ({suffix,revisit,localPlex,repeat,full})=>{
         if(revisit){
           document.body.innerHTML='<section class="mediarr-cinema"><div class="card-content"><div></div></div></section>';
           window.scrollTo(0,0);
@@ -105,7 +109,7 @@ try{
         const card=document.querySelector('section');
         card.content=card.querySelector('.card-content div');
         card.config={};card._mediaLabel=de=>de;
-        const plex=Array.from({length:10000},(_,i)=>({
+        const plex=Array.from({length:repeat?600:10000},(_,i)=>({
           title:'Film '+String(i).padStart(5,'0'),year:1980+i%45,media_type:i%5?'movie':'tv',
           tmdb_id:i+1,added:1700000000-i,watched:false,overview:'Example synopsis. '.repeat(12),
           library_key:'0:'+(i+1),
@@ -128,7 +132,7 @@ try{
           await new Promise(resolve=>setTimeout(resolve,localPlex&&req.page===1?500:15));
           const cache={scope_id:'fixture'};
           if(req.since_revision==='demo')return {unchanged:true,complete:true,revision:'demo',cache};
-          return {total_pages:100,complete:true,cache,revision:'demo',groups:{plex:plex.slice((req.page-1)*100,req.page*100)}};
+          return {total_pages:repeat?6:100,complete:true,cache,revision:'demo',groups:{plex:plex.slice((req.page-1)*100,req.page*100)}};
         }};
         const view=new CinemaLibraryView(card);
         const now=()=>performance.now(), start=now(),ms=()=>Math.round(now()-start);
@@ -161,6 +165,52 @@ try{
         stats.duplicated=resources().filter(r=>localIds.has(r.name.match(/library_image\/0\/(\d+)\?/)?.[1])).length;
         stats.bannersAtReady=resources().filter(r=>r.name.includes('/art')||r.name.includes('_backdrop_')).length;
         stats.bytesAtReady=resources().reduce((n,r)=>n+r.transferSize,0);
+        if(repeat){
+          const pause=t=>new Promise(resolve=>setTimeout(resolve,t));
+          const rail=()=>card.querySelector('[data-rail="library"]');
+          const reserve=()=>[...(view.nextImages?.get('library')?.values()||[])];
+          const visible=()=>{
+            const box=rail().getBoundingClientRect();
+            return posters().filter(img=>{
+              const rect=img.getBoundingClientRect();
+              return rect.right>box.left+5 && rect.left<box.right-5;
+            });
+          };
+          rail().scrollIntoView({block:'center'});
+          if(full){
+            rail().scrollLeft=rail().clientWidth;
+            await pause(80);
+          }
+          rail().scrollLeft=rail().scrollWidth;
+          if(full)await wait(()=>reserve().filter(ready).length===96);
+          else await pause(2300);
+          stats.runs=[];
+          for(let i=0;i<12;i++){
+            const offset=posters().length;
+            const prepared=reserve().filter(ready).length;
+            rail().querySelector('[data-more]').click();
+            const block=posters().slice(offset,offset+24);
+            const atClick=block.filter(ready).length;
+            const step=i<8?100:440;
+            const missing=[];
+            while(rail().scrollLeft+rail().clientWidth<rail().scrollWidth-5){
+              if(missing.length>=16)throw Error('scroll stalled');
+              rail().scrollLeft+=rail().clientWidth*.94;
+              await pause(step);
+              missing.push(visible().filter(img=>!ready(img)).length);
+              if(reserve().length>96)throw Error('unbounded reserve');
+            }
+            stats.runs.push({prepared,atClick,step,missing});
+            await pause(100);
+          }
+          await pause(2000);
+          stats.missingAfterStop=visible().filter(img=>!ready(img)).length;
+          stats.calls=calls;
+          stats.entries=view.entries.length;
+          view.destroy();
+          stats.pendingAfterDestroy=(view.coverQueue?.size||0)+view.activeCovers.size;
+          return stats;
+        }
         const target=posters()[count-1].closest('button'),hover=now();
         target.dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));
         await wait(()=>banner()?.includes('/'+count+'/art') || banner()?.includes('_'+count+'_backdrop_'));
@@ -190,11 +240,17 @@ try{
         view.destroy();
         stats.pendingAfterDestroy=(view.coverQueue?.size||0)+view.activeCovers.size;
         return stats;
-      },{localPlex,suffix:'?v=0123456789abcdef&scope=demo&snapshot='+(rotate?scenario:1),revisit});
+      },{localPlex,repeat,full,suffix:'?v=0123456789abcdef&scope=demo&snapshot='+(rotate?scenario:1),revisit});
       assert.ok(data.peakCovers>0 && data.peakCovers<=6);
       assert.equal(data.pendingAfterDestroy,0);
       assert.equal(data.duplicated,0);
-      assert.equal(data.entries,10000);assert.equal(data.calls,revisit?1:100);
+      assert.equal(data.entries,repeat?600:10000);
+      assert.equal(data.calls,repeat?6:revisit?1:100);
+      if(repeat){
+        assert.equal(data.missingAfterStop,0);
+        assert.equal(data.runs.length,12);
+        if(full)assert.deepEqual(data.runs.slice(0,4).map(r=>r.atClick),[24,24,24,24]);
+      }
       console.log(JSON.stringify({width,scenario,peakRequests,...data}));
     }
     await page.close();

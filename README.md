@@ -95,6 +95,12 @@ alone does not provide a Plex playback client. Missing/offline players and rejec
 playback are shown explicitly; no direct server token is needed in the card.
 
 Plex movie/show artwork, added dates and in-progress state come from the backend.
+When the Cinema library row is in view, the card prepares up to 72 upcoming
+covers. Scrolling right at two or more row widths per second raises the target
+to 96. Each expansion reuses the loaded images and refills the buffer. Visible
+covers take priority. Save-Data disables speculative requests. Loading ahead
+uses extra bandwidth and memory, and fast scrolling can still outrun downloads.
+
 Smart collections are read on demand; no Kometa installation is required. Release
 dates are labelled as cinema/digital/disc/episode when known and do not guarantee
 download availability. Tests and screenshots use synthetic media and mock external

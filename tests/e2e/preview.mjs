@@ -218,7 +218,12 @@ try {
       view.bindImages(home);
     },width);
     await page.waitForFunction(i=>document.querySelector('main').shadowRoot.querySelector('.cinema-rail').querySelectorAll('img')[i].naturalWidth>0,ahead,{timeout:3500});
-    assert.ok(!posterRequests.some(path=>path.endsWith('-far')||path.endsWith('/23')||path.endsWith('/24')));
+    const requests=posterRequests.filter(path=>path.includes('/rail'+width+'/'));
+    const next=requests.findIndex(path=>path.endsWith('/24'));
+    const nearby=requests.findIndex(path=>path.endsWith('/'+ahead));
+    assert.ok(nearby>=0 && (next<0 || next>nearby),'nearby covers before next page');
+    assert.ok(!requests.some(path=>path.endsWith('-far')||path.endsWith('/23')||
+      Number(path.split('/').pop())>=96),'bounded next page only');
     assert.ok(posterRequests.some(path=>path.endsWith('/0/art')));
     assert.ok(!posterRequests.some(path=>path.endsWith('/10/art')||path.endsWith('/23/art')),'offscreen banners remain idle');
     await home.locator('.cinema-rail').first().evaluate(el=>{el.scrollLeft=el.scrollWidth;});
@@ -269,7 +274,7 @@ try {
       const library=new Promise(resolve=>{respond=resolve;});
       card._hass={language:'de',states:{'sensor.plex':{state:'1',attributes:{data:[item]}}},
         callWS:async req=>req.type!=='mediarr/library'?{}:
-          paged&&req.page===1?{total_pages:2,groups:{plex:[{...item,title:'First',tmdb_id:43,poster:'/first.svg'}]}}:library};
+          paged&&req.page===1?{revision:paged==='pinned'?'v1':undefined,total_pages:2,groups:{plex:[{...item,title:'First',tmdb_id:43,poster:'/first.svg'}]}}:library};
       const groups={plex:[{...item,poster:'/library-de.svg',banner:'/library-art.svg'}]};
       if(warm)card._fullLibraryState={groups,loaded:true};
       const view=new CinemaLibraryView(card);
@@ -308,6 +313,10 @@ try {
       const first=pending.poster('First'), interim=pending.cover();
       return [first,interim,await pending.finish(fail)];
     };
+    const pinned=start(false,'pinned');
+    await new Promise(resolve=>setTimeout(resolve,30));
+    if(pinned.poster('First') || pinned.card._fullLibraryState.groups)throw Error('interim pinned row exposed');
+    if(await pinned.finish()!=='/library-de.svg')throw Error('final pinned cover missing');
     const delayed=await secondPage(false), interrupted=await secondPage(true);
     const cold=start();
     const before=cold.cover();
@@ -339,6 +348,9 @@ try {
     view.prepareNextPosters('library',['/bad-cover']);
     const failed=view.nextImages.get('library').get('/bad-cover');
     view.prepareNextPosters('library',['/bad-cover']);
+    // Speculative loads now wait for the viewport batch to settle.
+    for(let i=0;i<120&&!failed.src;i++)await new Promise(resolve=>requestAnimationFrame(resolve));
+    if(!failed.src)throw Error('deferred preload never started');
     await failed.decode().catch(()=>{});
     if(view.nextImages.get('library').size)throw Error('failed image retained after observer restart');
     Object.defineProperty(navigator.connection,'saveData',{value:true,configurable:true});
@@ -377,7 +389,7 @@ try {
       card.content=card.querySelector('.card-content div');
       card._mediaLabel=de=>de;
       card.config={};
-      const groups={plex:Array.from({length:74},(_,i)=>({media_type:'movie',tmdb_id:i+1,
+      const groups={plex:Array.from({length:180},(_,i)=>({media_type:'movie',tmdb_id:i+1,
         title:'Movie '+String(i).padStart(2,'0'),poster:'/api/mediarr/library_image/more/'+i,
         banner:'/film.svg',watched:false}))};
       card._fullLibraryState={groups,loaded:true};
@@ -387,23 +399,45 @@ try {
       await card._fullLibraryState.activeLoad;
     });
     const card=page.locator('#expand');
-    for(const [group,selector,offset] of [['library','[data-more="library"]',24],['search','.library-load-more',60]]){
-      if(group==='search')await card.evaluate(el=>{el.view.input.value='Movie';el.view.render();});
-      const more=card.locator(selector);
-      await more.scrollIntoViewIfNeeded();
-      const count=group==='library'&&width===390?4:8;
-      await page.waitForFunction(({group,count})=>{
-        const images=document.querySelector('main').shadowRoot.querySelector('#expand').view.nextImages?.get(group);
-        return images?.size===count && [...images.values()].every(img=>img.naturalWidth>0);
-      },{group,count},{timeout:5000});
-      const beforeMore=await card.evaluate((el,{group,selector,offset})=>{
-        const prepared=[...el.view.nextImages.get(group).values()];
-        el.querySelector(selector).click();
-        const nodes=el.querySelectorAll(group==='library'?'[data-rail="library"] .cinema-poster-art img':'.cinema-result-poster img');
-        return prepared.every((img,i)=>nodes[offset+i]===img && img.complete && img.naturalWidth>0);
-      },{group,selector,offset});
-      assert.ok(beforeMore,'ready on click '+group+' '+width);
+    const rail=card.locator('[data-rail="library"]');
+    await rail.scrollIntoViewIfNeeded();
+    const prepared=async (group,count)=>page.waitForFunction(({group,count})=>{
+      const el=document.querySelector('main').shadowRoot.querySelector('#expand');
+      const images=el.view.nextImages?.get(group);
+      return images?.size===count && [...images.values()].every(img=>img.naturalWidth>0);
+    },{group,count},{timeout:18000});
+    await prepared('library',72);
+    // Two quick forward steps trigger the fourth page even after a long pause.
+    for(let i=0;i<2;i++){
+      await rail.evaluate(node=>{node.scrollLeft+=node.clientWidth*.8;});
+      await page.waitForTimeout(70);
     }
+    await prepared('library',96);
+    const original=await card.evaluateHandle(el=>[...el.view.nextImages.get('library').values()]);
+    for(let step=0;step<4;step++){
+      await rail.evaluate(node=>{node.scrollLeft=node.scrollWidth;});
+      await page.waitForTimeout(65);
+      const result=await card.evaluate((el,{original,step})=>{
+        const offset=24*(step+1);
+        el.querySelector('[data-more="library"]').click();
+        const nodes=el.querySelectorAll('[data-rail="library"] .cinema-poster-art img');
+        return original.slice(step*24,step*24+24).filter((img,i)=>
+          nodes[offset+i]===img && img.complete && img.naturalWidth>0).length;
+      },{original,step});
+      assert.equal(result,24,'reused row '+step+' at '+width);
+    }
+    await original.dispose();
+    // Four expansions leave exactly 60 more titles. Never fetch past the end.
+    await prepared('library',60);
+    await card.evaluate(el=>{el.view.input.value='Movie';el.view.render();});
+    await card.locator('.library-load-more').scrollIntoViewIfNeeded();
+    await prepared('search',width===390?8:16);
+    assert.ok(await card.evaluate(el=>{
+      const images=[...el.view.nextImages.get('search').values()];
+      el.querySelector('.library-load-more').click();
+      const nodes=el.querySelectorAll('.cinema-result-poster img');
+      return images.every((img,i)=>nodes[60+i]===img && img.complete && img.naturalWidth>0);
+    }),'ready on search click '+width);
     await card.evaluate(el=>{el.view.destroy();el.remove();});
   }
   // Drive the real hero and poster handlers with different text and action counts.

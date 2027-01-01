@@ -117,6 +117,26 @@ test('local search filters existing entries but clears stale catalog results',()
   assert.deepEqual(view.catalog,[]);
 });
 
+test('a late remote search result cannot replace the newer local query',async()=>{
+ const pending=new Map();
+ const view=Object.create(MediaLibraryView.prototype);
+ view.card={isConnected:true,_hass:{language:'en',callWS:request=>new Promise(resolve=>pending.set(request.query,resolve))}};
+ view.input={value:'old'};
+ view.entries=[];view.catalog=[];view.searchVersion=0;view.localLimit=60;
+ view.render=view.refresh=()=>{};
+ const old=view.searchCatalog(1);
+ view.input.value='new';
+ view.scheduleSearch();
+ clearTimeout(view.searchTimer);
+ const current=view.searchCatalog(1);
+ pending.get('new')({page:1,total_pages:1,results:[{title:'New result',media_type:'movie',tmdb_id:2}]});
+ await current;
+ pending.get('old')({page:1,total_pages:1,results:[{title:'Old result',media_type:'movie',tmdb_id:1}]});
+ await old;
+ assert.deepEqual(view.catalog,[{title:'New result',media_type:'movie',tmdb_id:2}]);
+ assert.equal(view.searchPage,1);
+});
+
 test('discard responses and partial pages across account and connection switches',async()=>{
   for(const scenario of ['changed','fallback','page2','rejected']){
     for(const field of ['connection','user']){

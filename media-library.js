@@ -122,7 +122,22 @@ function loadBackdrop(card, url) {
   return record;
 }
 
+function skipBackdropWarming(card) {
+  if (!globalThis.navigator?.connection?.saveData) return false;
+  const selection = card._backdropSelection;
+  if (selection?.groups.size) {
+    // Let in-flight images finish. Drop queued work and stale pins so the
+    // same selection can be requested again once Save-Data is disabled.
+    selection.queue.length = 0;
+    selection.groups.clear();
+    selection.urls.clear();
+    if (card._backdropImages) trimBackdrops(card);
+  }
+  return true;
+}
+
 export function preloadMediaBackdrops(card, entries) {
+  if (skipBackdropWarming(card)) return;
   for (const entry of entries.slice(0, 6)) {
     const url = mediaBackdropImages(entry)[0] || mediaImage(entry?.poster);
     if (url) loadBackdrop(card, url);
@@ -130,6 +145,7 @@ export function preloadMediaBackdrops(card, entries) {
 }
 
 export function retainMediaBackdrops(card, group, entries) {
+  if (skipBackdropWarming(card)) return;
   const selection = card._backdropSelection ||= {groups:new Map(), urls:new Set(), queue:[], active:0};
   const urls = entries.map(entry => mediaBackdropImages(entry)[0] || mediaImage(entry?.poster)).filter(Boolean);
   const previous = selection.groups.get(group);
@@ -139,6 +155,7 @@ export function retainMediaBackdrops(card, group, entries) {
   if (card._backdropImages) trimBackdrops(card);
   selection.queue = [...selection.urls].filter(url=>!card._backdropImages?.has(url));
   const pump = () => {
+    if (skipBackdropWarming(card)) return;
     while (selection.active < 3 && selection.queue.length) {
       const url = selection.queue.shift();
       selection.active++;
@@ -805,6 +822,7 @@ export class MediaLibraryView {
       checkLibraryOwner(this.card);
       return libraryOwners.get(state)===owner && this.card._fullLibraryState===state;
     };
+    let unchanged=false;
     state.loading=true;state.loadStarted=Date.now();state.error=null;this.render();
     const loaderTimer=setTimeout(()=>{if(state.loading&&this.card.isConnected)this.render();},160);
     try {
@@ -833,13 +851,16 @@ export class MediaLibraryView {
           }
         }
         if(page===1&&response?.unchanged&&state.groups){
+          unchanged=!candidate && state.loaded && response.complete;
           state.complete=response.complete;state.cache=response.cache;state.error=response.complete?null:'library_incomplete';state.updated=Date.now();return;
         }
         if(page===1)revision=response?.revision;
         if(!response?.groups || !Number.isInteger(response.total_pages) || response.total_pages<1 || response.total_pages>10000)throw {code:'library_unavailable'};
         for(const provider of Object.keys(groups))groups[provider].push(...(response.groups[provider]||[]));
-        if(page===1&&!state.loaded&&response.total_pages>1){
-          // First paint can use page one; background refreshes commit atomically.
+        if(page===1&&!state.loaded&&response.total_pages>1&&!(this.atomicLibrary&&revision)){
+          // A pinned Cinema row is selected across all sources. A partial
+          // page can displace every visible title when later sections arrive.
+          // Classic views and unversioned backends keep progressive rendering.
           state.groups=Object.fromEntries(Object.entries(groups).map(([provider,items])=>[provider,[...items]]));
           state.complete=false;this.refresh();
         }
@@ -858,6 +879,7 @@ export class MediaLibraryView {
       state.loading=false;
       if(this.card.isConnected){
         if(this.libraryDestroyed){this.card._libraryView?.refresh();this.card._compactView?.refresh();}
+        else if(unchanged && this.atomicLibrary)this.render();
         else this.refresh();
       }
     }
@@ -865,14 +887,14 @@ export class MediaLibraryView {
 
   destroy() {this.libraryDestroyed=true;Promise.resolve(this.libraryUnsubscribe?.()).catch(()=>{});document.removeEventListener('visibilitychange',this.libraryOnFocus);this.seasonCancel?.();clearInterval(this.requestCheckTimer);clearTimeout(this.searchTimer);clearInterval(this.libraryTimer);++this.searchVersion;}
 
-  scheduleSearch() {
+  scheduleSearch(localOnly=false) {
     this.collectionFocusKey=null;
     clearTimeout(this.searchTimer);
     ++this.searchVersion;
     const hadCatalog=this.catalog.length>0;
     this.catalog=[];this.searchPage=0;this.totalPages=0;this.searchError=null;
     this.localLimit=60;
-    this.searching=this.input.value.trim().length>=2;
+    this.searching=!localOnly && this.input.value.trim().length>=2;
     // Typing filters the already merged entries unless remote rows must be removed.
     if(hadCatalog || !this.entries)this.refresh();
     else this.render();

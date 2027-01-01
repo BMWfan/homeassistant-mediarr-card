@@ -115,6 +115,32 @@ test('hover intent advances the queued banner without showing a poster or adding
  assert.equal(await active,'/wide5');
 });
 
+test('rapid rail movement keeps the preload cap and promotes the newest visible edge', async t => {
+ const original=globalThis.Image, pending=new Map(), requests=[];
+ globalThis.Image=class {set src(url){requests.push(url);pending.set(url,this);}};
+ t.after(()=>{if(original===undefined)delete globalThis.Image;else globalThis.Image=original;});
+ const card={};
+ const page=start=>Array.from({length:6},(_,index)=>({key:String(start+index),banner:`/rail-${start+index}`}));
+ retainMediaBackdrops(card,'watchlist',page(0));
+ retainMediaBackdrops(card,'watchlist',page(10));
+ retainMediaBackdrops(card,'watchlist',page(20));
+ prioritizeMediaBanner(card,page(20)[5]);
+ assert.equal(requests.length,3,'rapid movement must not exceed the active preload limit');
+ assert.equal(card._backdropSelection.queue[0],'/rail-25','the newest visible edge is first in the queue');
+ for(let step=0;step<9 && pending.size;step++){
+   const [url,image]=pending.entries().next().value;
+   pending.delete(url);
+   image.onload();
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.ok(pending.size<=3);
+   if(step===0)assert.equal(requests[3],'/rail-25');
+ }
+ assert.equal(card._backdropSelection.active,0);
+ assert.equal(card._backdropSelection.queue.length,0);
+ assert.equal(pending.size,0);
+ assert.deepEqual(requests.slice(3).sort(),page(20).map(entry=>entry.banner));
+});
+
 test('leaving a slow preview before the grace period skips fallback work', async t => {
  const original=globalThis.Image, requests=[];
  let image,current=true;
@@ -136,6 +162,46 @@ test('fast and warm previews do not request fallback artwork', async t => {
  for(let i=0;i<2;i++)assert.equal(await prepareMediaPreview(card,entry,()=>true),'/fast');
  await new Promise(resolve=>setTimeout(resolve,220));
  assert.deepEqual(requests,['/fast']);
+});
+
+function mockBackdropConnection(t,saveData) {
+ const connection={saveData}, requests=[];
+ const original=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+ const originalImage=globalThis.Image;
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{connection}});
+ globalThis.Image=class {set src(url){requests.push(url);queueMicrotask(()=>this.onload());}};
+ t.after(()=>{
+  if(original)Object.defineProperty(globalThis,'navigator',original);else delete globalThis.navigator;
+  if(originalImage===undefined)delete globalThis.Image;else globalThis.Image=originalImage;
+ });
+ return {connection,requests};
+}
+
+test('shared backdrop warming honors Save-Data without blocking a visible preview', async t => {
+ const {requests}=mockBackdropConnection(t,true);
+ const card={}, film={banner:'/banner'};
+ preloadMediaBackdrops(card,[film]);
+ retainMediaBackdrops(card,'classic',[film]);
+ assert.deepEqual(requests,[]);
+ assert.equal(card._backdropSelection,undefined);
+ assert.equal(await prepareMediaPreview(card,film,()=>true),'/banner');
+ assert.deepEqual(requests,['/banner']);
+});
+
+test('enabling Save-Data drains queued backdrops and allows later selection again', async t => {
+ const {connection,requests}=mockBackdropConnection(t,false);
+ const card={}, films=Array.from({length:6},(_,i)=>({banner:'/banner-'+i}));
+ retainMediaBackdrops(card,'cinema',films);
+ assert.equal(requests.length,3);
+ connection.saveData=true;
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(requests.length,3);
+ assert.equal(card._backdropSelection.active,0);
+ assert.equal(card._backdropSelection.urls.size,0);
+ connection.saveData=false;
+ retainMediaBackdrops(card,'cinema',films);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(requests,films.map(item=>item.banner));
 });
 
 test('failed Plex banners back off per URL, recover and never block new revisions', async t => {
